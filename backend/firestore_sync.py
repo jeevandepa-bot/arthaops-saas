@@ -33,6 +33,12 @@ SYNC_TABLES: List[str] = [
     "integrations",
     "webhook_events",
     "audit_log",
+    "payment_batches",
+    "payment_batch_items",
+    "vendor_payments",
+    "payment_allocations",
+    "vendor_credits",
+    "tds_challans",
 ]
 
 _fs_client = None

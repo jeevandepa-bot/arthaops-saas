@@ -9,4 +9,5 @@ data/*.db-shm
 .venv/
 venv/
 vendor/
+.agents/
 .DS_Store

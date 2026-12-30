@@ -102,6 +102,14 @@ CREATE TABLE IF NOT EXISTS vendors (
     beneficiary_verified INTEGER NOT NULL DEFAULT 1,
     beneficiary_changed_at TEXT,
     fy_paid_cumulative REAL NOT NULL DEFAULT 0,
+    msme_udyam_number TEXT,
+    msme_category TEXT DEFAULT 'None',
+    msme_activity TEXT,
+    msme_credit_days INTEGER DEFAULT 15,
+    pan_status TEXT DEFAULT 'valid',
+    upi_vpa TEXT,
+    vendor_email TEXT,
+    vendor_phone TEXT,
     created_at TEXT NOT NULL,
     UNIQUE (tenant_id, gstin),
     FOREIGN KEY (tenant_id) REFERENCES tenants(id)
@@ -153,6 +161,15 @@ CREATE TABLE IF NOT EXISTS bills (
     voucher_id TEXT,
     idempotency_key TEXT UNIQUE,
     beneficiary_reapproval_required INTEGER NOT NULL DEFAULT 0,
+    amount_paid REAL NOT NULL DEFAULT 0,
+    credit_note_adjusted REAL NOT NULL DEFAULT 0,
+    advance_adjusted REAL NOT NULL DEFAULT 0,
+    balance_due REAL NOT NULL DEFAULT 0,
+    payment_status TEXT NOT NULL DEFAULT 'unpaid' CHECK (payment_status IN ('unpaid', 'partially_paid', 'paid')),
+    acceptance_date TEXT,
+    msme_due_date TEXT,
+    expense_account_code TEXT DEFAULT '5010',
+    expense_account_name TEXT DEFAULT 'Cloud & Software Expenses',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY (tenant_id) REFERENCES tenants(id)
@@ -321,6 +338,129 @@ CREATE TABLE IF NOT EXISTS webhook_events (
     UNIQUE (provider_key, event_id)
 );
 
+CREATE TABLE IF NOT EXISTS payment_batches (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    batch_number TEXT NOT NULL,
+    scheduled_date TEXT NOT NULL,
+    payment_mode TEXT NOT NULL CHECK (payment_mode IN ('NEFT', 'RTGS', 'IMPS', 'UPI')),
+    bank_account_code TEXT NOT NULL DEFAULT '1010',
+    status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'SCHEDULED', 'APPROVED', 'PROCESSING', 'PAID', 'FAILED', 'REVERSED')),
+    total_amount REAL NOT NULL DEFAULT 0,
+    item_count INTEGER NOT NULL DEFAULT 0,
+    creator_id TEXT NOT NULL,
+    approver_id TEXT,
+    approved_at TEXT,
+    executed_at TEXT,
+    notes TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (tenant_id, batch_number),
+    FOREIGN KEY (tenant_id) REFERENCES tenants(id)
+);
+
+CREATE TABLE IF NOT EXISTS payment_batch_items (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    batch_id TEXT NOT NULL,
+    vendor_id TEXT NOT NULL,
+    bill_id TEXT NOT NULL,
+    amount REAL NOT NULL CHECK (amount > 0),
+    payment_mode TEXT NOT NULL CHECK (payment_mode IN ('NEFT', 'RTGS', 'IMPS', 'UPI')),
+    status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'PAID', 'FAILED', 'REVERSED')),
+    utr_ref TEXT,
+    voucher_id TEXT,
+    error_reason TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (tenant_id) REFERENCES tenants(id),
+    FOREIGN KEY (batch_id) REFERENCES payment_batches(id),
+    FOREIGN KEY (vendor_id) REFERENCES vendors(id),
+    FOREIGN KEY (bill_id) REFERENCES bills(id),
+    FOREIGN KEY (voucher_id) REFERENCES vouchers(id)
+);
+
+CREATE TABLE IF NOT EXISTS vendor_payments (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    vendor_id TEXT NOT NULL,
+    payment_date TEXT NOT NULL,
+    payment_mode TEXT NOT NULL CHECK (payment_mode IN ('NEFT', 'RTGS', 'IMPS', 'UPI')),
+    total_amount REAL NOT NULL CHECK (total_amount > 0),
+    utr_ref TEXT,
+    batch_id TEXT,
+    voucher_id TEXT,
+    status TEXT NOT NULL DEFAULT 'settled' CHECK (status IN ('settled', 'failed', 'reversed')),
+    idempotency_key TEXT UNIQUE,
+    notes TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (tenant_id) REFERENCES tenants(id),
+    FOREIGN KEY (vendor_id) REFERENCES vendors(id),
+    FOREIGN KEY (batch_id) REFERENCES payment_batches(id),
+    FOREIGN KEY (voucher_id) REFERENCES vouchers(id)
+);
+
+CREATE TABLE IF NOT EXISTS payment_allocations (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    payment_id TEXT NOT NULL,
+    bill_id TEXT NOT NULL,
+    amount_allocated REAL NOT NULL CHECK (amount_allocated > 0),
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (tenant_id) REFERENCES tenants(id),
+    FOREIGN KEY (payment_id) REFERENCES vendor_payments(id),
+    FOREIGN KEY (bill_id) REFERENCES bills(id)
+);
+
+CREATE TABLE IF NOT EXISTS vendor_credits (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    vendor_id TEXT NOT NULL,
+    credit_type TEXT NOT NULL CHECK (credit_type IN ('ADVANCE', 'CREDIT_NOTE')),
+    reference_number TEXT NOT NULL,
+    credit_date TEXT NOT NULL,
+    total_amount REAL NOT NULL CHECK (total_amount > 0),
+    amount_applied REAL NOT NULL DEFAULT 0 CHECK (amount_applied >= 0),
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'partially_applied', 'applied')),
+    voucher_id TEXT,
+    notes TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (tenant_id, vendor_id, reference_number),
+    FOREIGN KEY (tenant_id) REFERENCES tenants(id),
+    FOREIGN KEY (vendor_id) REFERENCES vendors(id),
+    FOREIGN KEY (voucher_id) REFERENCES vouchers(id)
+);
+
+CREATE TABLE IF NOT EXISTS tds_challans (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    tax_period TEXT NOT NULL,
+    fy TEXT NOT NULL,
+    quarter TEXT NOT NULL CHECK (quarter IN ('Q1', 'Q2', 'Q3', 'Q4')),
+    tds_section TEXT NOT NULL,
+    bsr_code TEXT NOT NULL,
+    challan_serial_no TEXT NOT NULL,
+    deposit_date TEXT NOT NULL,
+    tds_amount REAL NOT NULL CHECK (tds_amount >= 0),
+    interest_amount REAL NOT NULL DEFAULT 0 CHECK (interest_amount >= 0),
+    late_fee_amount REAL NOT NULL DEFAULT 0 CHECK (late_fee_amount >= 0),
+    total_amount REAL NOT NULL CHECK (total_amount > 0),
+    utr_ref TEXT,
+    voucher_id TEXT,
+    idempotency_key TEXT UNIQUE,
+    created_at TEXT NOT NULL,
+    UNIQUE (tenant_id, bsr_code, challan_serial_no, deposit_date),
+    FOREIGN KEY (tenant_id) REFERENCES tenants(id),
+    FOREIGN KEY (voucher_id) REFERENCES vouchers(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_payment_batches_tenant_status ON payment_batches(tenant_id, status);
+CREATE INDEX IF NOT EXISTS idx_payment_batch_items_batch ON payment_batch_items(batch_id);
+CREATE INDEX IF NOT EXISTS idx_payment_batch_items_bill_status ON payment_batch_items(bill_id, status);
+CREATE INDEX IF NOT EXISTS idx_vendor_payments_tenant_vendor ON vendor_payments(tenant_id, vendor_id);
+CREATE INDEX IF NOT EXISTS idx_payment_allocations_payment ON payment_allocations(payment_id);
+CREATE INDEX IF NOT EXISTS idx_payment_allocations_bill ON payment_allocations(bill_id);
+CREATE INDEX IF NOT EXISTS idx_vendor_credits_tenant_vendor ON vendor_credits(tenant_id, vendor_id, status);
+CREATE INDEX IF NOT EXISTS idx_tds_challans_tenant_fy_q ON tds_challans(tenant_id, fy, quarter, tds_section);
+
 -- Triggers to enforce immutability of posted vouchers, ledger entries & MCA Edit Log
 CREATE TRIGGER IF NOT EXISTS prevent_voucher_delete
 BEFORE DELETE ON vouchers
@@ -438,9 +578,78 @@ def mask_bank_account(account_no: str) -> str:
     return f"XXXX-XXXX-{last4}"
 
 
+def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {r["name"] for r in conn.execute(f'PRAGMA table_info("{table}")').fetchall()}
+
+
+def backfill_bill_balances(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """
+        UPDATE bills
+        SET amount_paid = CASE WHEN amount_paid = 0 THEN net_payable ELSE amount_paid END,
+            balance_due = 0,
+            payment_status = 'paid'
+        WHERE status = 'paid' AND (payment_status != 'paid' OR balance_due != 0)
+        """
+    )
+    conn.execute(
+        """
+        UPDATE bills
+        SET balance_due = MAX(0, ROUND(net_payable - amount_paid - credit_note_adjusted - advance_adjusted, 2)),
+            payment_status = CASE
+                WHEN MAX(0, ROUND(net_payable - amount_paid - credit_note_adjusted - advance_adjusted, 2)) <= 0.01
+                     AND (amount_paid > 0 OR credit_note_adjusted > 0 OR advance_adjusted > 0) THEN 'paid'
+                WHEN (amount_paid > 0 OR credit_note_adjusted > 0 OR advance_adjusted > 0) THEN 'partially_paid'
+                ELSE 'unpaid'
+            END
+        WHERE status != 'paid'
+          AND payment_status = 'unpaid'
+          AND balance_due = 0
+          AND net_payable > 0
+          AND amount_paid = 0
+          AND credit_note_adjusted = 0
+          AND advance_adjusted = 0
+        """
+    )
+
+
 def init_db() -> None:
     with db_tx() as conn:
         conn.executescript(SCHEMA_SQL)
+
+        vendor_cols = _table_columns(conn, "vendors")
+        vendor_migrations = [
+            ("msme_udyam_number", "TEXT"),
+            ("msme_category", "TEXT DEFAULT 'None'"),
+            ("msme_activity", "TEXT"),
+            ("msme_credit_days", "INTEGER DEFAULT 15"),
+            ("pan_status", "TEXT DEFAULT 'valid'"),
+            ("upi_vpa", "TEXT"),
+            ("vendor_email", "TEXT"),
+            ("vendor_phone", "TEXT"),
+        ]
+        for col_name, col_def in vendor_migrations:
+            if col_name not in vendor_cols:
+                conn.execute(f'ALTER TABLE vendors ADD COLUMN {col_name} {col_def}')
+
+        bill_cols = _table_columns(conn, "bills")
+        bill_migrations = [
+            ("amount_paid", "REAL NOT NULL DEFAULT 0"),
+            ("credit_note_adjusted", "REAL NOT NULL DEFAULT 0"),
+            ("advance_adjusted", "REAL NOT NULL DEFAULT 0"),
+            ("balance_due", "REAL NOT NULL DEFAULT 0"),
+            ("payment_status", "TEXT NOT NULL DEFAULT 'unpaid' CHECK (payment_status IN ('unpaid', 'partially_paid', 'paid'))"),
+            ("acceptance_date", "TEXT"),
+            ("msme_due_date", "TEXT"),
+            ("expense_account_code", "TEXT DEFAULT '5010'"),
+            ("expense_account_name", "TEXT DEFAULT 'Cloud & Software Expenses'"),
+        ]
+        for col_name, col_def in bill_migrations:
+            if col_name not in bill_cols:
+                conn.execute(f'ALTER TABLE bills ADD COLUMN {col_name} {col_def}')
+
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_bills_tenant_payment_status ON bills(tenant_id, payment_status)")
+        backfill_bill_balances(conn)
 
 
 def write_audit(

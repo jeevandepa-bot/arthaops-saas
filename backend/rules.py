@@ -56,6 +56,10 @@ STATE_CODES = {
 
 GSTIN_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 GSTIN_REGEX = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$")
+IFSC_REGEX = re.compile(r"^[A-Z]{4}0[A-Z0-9]{6}$")
+PAN_REGEX = re.compile(r"^[A-Z]{5}[0-9]{4}[A-Z]$")
+UDYAM_REGEX = re.compile(r"^UDYAM-[A-Z]{2}-\d{2}-\d{7}$")
+UPI_VPA_REGEX = re.compile(r"^[A-Za-z0-9.\-_]{2,}@[A-Za-z0-9.\-_]{2,}$")
 
 # Deterministic TDS section rules (FY 2026-27 per Finance Act 2025 defaults)
 TDS_RULES = {
@@ -95,6 +99,25 @@ TDS_RULES = {
         "annual_threshold": 50000.0,
         "label": "194I — Rent (Land/Building 10% | ₹50k/month)",
     },
+    "194I_PLANT": {
+        "rate": 2.0,
+        "threshold": 50000.0,
+        "annual_threshold": 50000.0,
+        "label": "194I(a) — Rent (Plant/Machinery 2% | ₹50k/month)",
+    },
+    "194H": {
+        "rate": 2.0,
+        "threshold": 20000.0,
+        "annual_threshold": 20000.0,
+        "label": "194H — Commission/Brokerage (2% | ₹20k FY)",
+    },
+    "194Q": {
+        "rate": 0.1,
+        "threshold": 5000000.0,
+        "annual_threshold": 5000000.0,
+        "excess_only": True,
+        "label": "194Q — Purchase of Goods (0.1% on >₹50L FY)",
+    },
 }
 
 
@@ -129,6 +152,33 @@ def validate_gstin(gstin: str, verify_checksum: bool = True) -> Tuple[bool, str]
     return True, "Valid GSTIN"
 
 
+def validate_ifsc(ifsc: str) -> str:
+    val = (ifsc or "").strip().upper()
+    if not IFSC_REGEX.match(val):
+        raise ValueError(
+            f"Invalid IFSC '{val}': must be 11 characters matching ^[A-Z]{{4}}0[A-Z0-9]{{6}}$ (e.g., HDFC0000123)."
+        )
+    return val
+
+
+def validate_pan(pan: str) -> str:
+    val = (pan or "").strip().upper()
+    if not PAN_REGEX.match(val):
+        raise ValueError(
+            f"Invalid PAN '{val}': must be 10 characters matching ^[A-Z]{{5}}[0-9]{{4}}[A-Z]$ (e.g., AABCT1234K)."
+        )
+    return val
+
+
+def validate_udyam(udyam: str) -> str:
+    val = (udyam or "").strip().upper()
+    if not UDYAM_REGEX.match(val):
+        raise ValueError(
+            f"Invalid Udyam Registration Number '{val}': must match UDYAM-[A-Z]{{2}}-\\d{{2}}-\\d{{7}} (e.g., UDYAM-MH-01-0012345)."
+        )
+    return val
+
+
 def compute_gst_split(
     taxable_amount: float,
     gst_rate: float,
@@ -161,29 +211,143 @@ def compute_tds(
     taxable_amount: float,
     tds_section: Optional[str],
     fy_cumulative_paid: float = 0.0,
+    pan_status: str = "valid",
 ) -> Dict[str, Any]:
     sec = (tds_section or "NONE").upper()
     rule = TDS_RULES.get(sec, TDS_RULES["NONE"])
-    if sec == "NONE":
-        return {"tds_section": "NONE", "tds_rate": 0.0, "tds_amount": 0.0, "threshold_crossed": False}
+    if sec == "NONE" or sec not in TDS_RULES:
+        return {
+            "tds_section": "NONE",
+            "tds_rate": 0.0,
+            "tds_amount": 0.0,
+            "threshold_crossed": False,
+            "higher_tds_applied": False,
+        }
     single_bill = float(taxable_amount)
-    projected_fy = float(fy_cumulative_paid) + single_bill
+    cum_paid = float(fy_cumulative_paid)
+    projected_fy = cum_paid + single_bill
     single_threshold = float(rule.get("threshold", 0.0))
     annual_threshold = float(rule.get("annual_threshold", single_threshold))
-    # Trigger TDS if single bill hits single-bill threshold OR FY aggregate hits annual threshold
-    if single_bill >= single_threshold or projected_fy >= annual_threshold:
-        amt = round(single_bill * (rule["rate"] / 100.0), 2)
+
+    if sec == "194Q":
+        threshold_crossed = projected_fy > annual_threshold
+        tds_base = single_bill if cum_paid >= annual_threshold else max(0.0, projected_fy - annual_threshold)
+    else:
+        threshold_crossed = single_bill >= single_threshold or projected_fy >= annual_threshold
+        tds_base = single_bill
+
+    if not threshold_crossed or tds_base <= 0:
         return {
             "tds_section": sec,
-            "tds_rate": rule["rate"],
-            "tds_amount": amt,
-            "threshold_crossed": True,
+            "tds_rate": 0.0,
+            "tds_amount": 0.0,
+            "threshold_crossed": False,
+            "higher_tds_applied": False,
         }
+
+    base_rate = float(rule["rate"])
+    p_status = (pan_status or "valid").strip().lower()
+    if p_status in ("missing", "inoperative"):
+        min_206aa = 5.0 if sec == "194Q" else 20.0
+        eff_rate = max(base_rate, min_206aa)
+        higher_applied = eff_rate > base_rate
+    else:
+        eff_rate = base_rate
+        higher_applied = False
+
+    amt = round(tds_base * (eff_rate / 100.0), 2)
     return {
         "tds_section": sec,
-        "tds_rate": 0.0,
-        "tds_amount": 0.0,
-        "threshold_crossed": False,
+        "tds_rate": eff_rate,
+        "tds_amount": amt,
+        "threshold_crossed": True,
+        "higher_tds_applied": higher_applied,
+    }
+
+
+def compute_msme_due_date(
+    acceptance_date: str,
+    msme_category: str,
+    msme_activity: str,
+    agreed_days: int = 15,
+) -> Tuple[Optional[str], bool]:
+    cat = (msme_category or "None").strip().lower()
+    act = (msme_activity or "").strip().lower()
+    if cat not in ("micro", "small") or act not in ("manufacturing", "services"):
+        return (None, False)
+    days = 15 if agreed_days is None else int(agreed_days)
+    if days < 0:
+        raise ValueError("agreed_days cannot be negative.")
+    effective_days = 15 if days == 0 else min(days, 45)
+    acc_dt = date.fromisoformat((acceptance_date or "")[:10])
+    return ((acc_dt + timedelta(days=effective_days)).isoformat(), True)
+
+
+def validate_payment_rail(mode: str, amount: float, upi_vpa: Optional[str] = None) -> None:
+    m = (mode or "").strip().upper()
+    amt = round(float(amount), 2)
+    if amt <= 0:
+        raise ValueError(f"Payment amount must be greater than ₹0.00 (got ₹{amt:,.2f}).")
+    if m not in ("NEFT", "RTGS", "IMPS", "UPI"):
+        raise ValueError(f"Unsupported payment mode '{mode}'. Allowed: NEFT, RTGS, IMPS, UPI.")
+    if m == "RTGS" and amt < 200000.0:
+        raise ValueError(
+            f"RTGS requires a minimum transaction amount of ₹2,00,000.00 (got ₹{amt:,.2f}). Use NEFT or IMPS."
+        )
+    if m == "IMPS" and amt > 500000.0:
+        raise ValueError(
+            f"IMPS is capped at ₹5,00,000.00 per transaction (got ₹{amt:,.2f}). Use NEFT or RTGS."
+        )
+    if m == "UPI":
+        if amt > 100000.0:
+            raise ValueError(
+                f"UPI is capped at ₹1,00,000.00 per transaction (got ₹{amt:,.2f}). Use NEFT or IMPS."
+            )
+        vpa = (upi_vpa or "").strip()
+        if not vpa or not UPI_VPA_REGEX.match(vpa):
+            raise ValueError("UPI payment requires a valid vendor UPI VPA (e.g., vendor@okhdfcbank).")
+
+
+def compute_ap_aging(bills: List[Dict[str, Any]], as_of_date: Optional[str] = None) -> Dict[str, Any]:
+    ref_date = date.fromisoformat(as_of_date[:10]) if as_of_date else date.today()
+    buckets = {"0-30": 0.0, "31-60": 0.0, "61-90": 0.0, "90+": 0.0}
+    ap_total = 0.0
+    msme_overdue_total = 0.0
+    for b in bills:
+        if b.get("status") in ("paid", "rejected") or b.get("payment_status") == "paid":
+            continue
+        if b.get("balance_due") is not None:
+            outstanding = float(b["balance_due"])
+        else:
+            outstanding = max(
+                0.0,
+                float(b.get("net_payable", 0.0))
+                - float(b.get("amount_paid", 0.0))
+                - float(b.get("credit_note_adjusted", 0.0))
+                - float(b.get("advance_adjusted", 0.0)),
+            )
+        if outstanding <= 0.01:
+            continue
+        ap_total += outstanding
+        base_str = (b.get("due_date") or b.get("invoice_date") or ref_date.isoformat())[:10]
+        days_old = max(0, (ref_date - date.fromisoformat(base_str)).days)
+        if days_old <= 30:
+            buckets["0-30"] += outstanding
+        elif days_old <= 60:
+            buckets["31-60"] += outstanding
+        elif days_old <= 90:
+            buckets["61-90"] += outstanding
+        else:
+            buckets["90+"] += outstanding
+        if b.get("msme_due_date"):
+            msme_due = date.fromisoformat(b["msme_due_date"][:10])
+            if ref_date > msme_due:
+                msme_overdue_total += outstanding
+    return {
+        "as_of_date": ref_date.isoformat(),
+        "ap_total": round(ap_total, 2),
+        "buckets": {k: round(v, 2) for k, v in buckets.items()},
+        "msme_overdue_total": round(msme_overdue_total, 2),
     }
 
 
@@ -282,16 +446,42 @@ def check_bill_exceptions(
     return exceptions
 
 
+EXPENSE_ACCOUNTS: Dict[str, str] = {
+    "5010": "Cloud & Software Expenses",
+    "5020": "Professional & Legal Fees",
+    "5030": "Office Rent",
+    "5040": "Marketing & Contractor Expenses",
+    "5050": "Bank Charges",
+}
+
+
+def categorize_expense(description: str = "", hsn_sac: str = "", vendor_name: str = "") -> Dict[str, str]:
+    """Deterministic Indian CoA expense categorization from HSN/SAC, description, and vendor."""
+    text = f"{description or ''} {vendor_name or ''}".lower()
+    sac = re.sub(r"\D", "", hsn_sac or "")
+
+    if sac.startswith("9972") or any(w in text for w in ["rent", "lease", "coworking", "wework", "workspace", "office space"]):
+        return {"account_code": "5030", "account_name": EXPENSE_ACCOUNTS["5030"], "reason": "Matched Rent/Lease keywords or SAC 9972"}
+    if sac.startswith("9982") or any(w in text for w in ["legal", "audit", "gst", "chartered", "ca ", "retainer", "consult", "advisory", "tax"]):
+        return {"account_code": "5020", "account_name": EXPENSE_ACCOUNTS["5020"], "reason": "Matched Professional/Legal keywords or SAC 9982"}
+    if sac.startswith("99836") or any(w in text for w in ["market", "design", "contract", "agency", "campaign", "seo", "print", "logistics", "media"]):
+        return {"account_code": "5040", "account_name": EXPENSE_ACCOUNTS["5040"], "reason": "Matched Marketing/Contractor keywords or SAC 99836"}
+    if any(w in text for w in ["bank chg", "bank charge", "neft fee", "imps fee", "rtgs fee", "sms fee"]):
+        return {"account_code": "5050", "account_name": EXPENSE_ACCOUNTS["5050"], "reason": "Matched Bank Charges keywords"}
+    return {"account_code": "5010", "account_name": EXPENSE_ACCOUNTS["5010"], "reason": "Defaulted to Cloud & Software / IT Services (SAC 99831x)"}
+
+
 def parse_bill_text_ocr(raw_text: str) -> Dict[str, Any]:
     """
-    Lightweight deterministic OCR/text parser simulating bill extraction from forwarded emails or PDFs.
-    Returns structured draft fields + confidence score.
+    Lightweight deterministic OCR/text parser simulating bill extraction from forwarded emails, PDFs, or OCRia-nano output.
+    Returns structured draft fields, expense category suggestion, and confidence score.
     """
     text = raw_text or ""
     gstin_match = re.search(r"\b([0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z])\b", text.upper())
     inv_match = re.search(r"(?:INV(?:OICE)?\s*(?:NO|NUMBER|#)?[:\s-]*)([A-Z0-9/-]{3,24})", text, re.I)
     hsn_match = re.search(r"(?:HSN|SAC)[:\s-]*(\d{4,8})", text, re.I)
-    date_match = re.search(r"(\d{4}-\d{2}-\d{2})", text)
+    all_dates = re.findall(r"(\d{4}-\d{2}-\d{2})", text)
+    due_match = re.search(r"(?:DUE\s*DATE|PAYMENT\s*DUE)[:\s-]*(\d{4}-\d{2}-\d{2})", text, re.I)
     rate_match = re.search(r"(?:GST|IGST|TAX)\s*@?\s*(0|5|12|18|28)\s*%", text, re.I)
     amount_match = re.search(
         r"(?:TAXABLE|SUBTOTAL|BASE|AMOUNT)[:\s₹Rs.]*([0-9,]+(?:\.\d{1,2})?)",
@@ -305,8 +495,8 @@ def parse_bill_text_ocr(raw_text: str) -> Dict[str, Any]:
     extracted_gstin = gstin_match.group(1) if gstin_match else "29AABCS1429B1ZQ"
     extracted_rate = float(rate_match.group(1)) if rate_match else 18.0
     extracted_inv = inv_match.group(1).strip() if inv_match else f"INV-{date.today().strftime('%m%d')}-01"
-    extracted_date = date_match.group(1) if date_match else date.today().isoformat()
-    due_dt = (date.fromisoformat(extracted_date) + timedelta(days=30)).isoformat()
+    extracted_date = all_dates[0] if all_dates else date.today().isoformat()
+    due_dt = due_match.group(1) if due_match else (date.fromisoformat(extracted_date) + timedelta(days=30)).isoformat()
 
     hits = sum(1 for m in [gstin_match, inv_match, hsn_match, amount_match, vendor_match] if m)
     confidence = round(0.72 + (hits * 0.055), 2)
@@ -320,18 +510,26 @@ def parse_bill_text_ocr(raw_text: str) -> Dict[str, Any]:
     elif any(w in lower for w in ["contract", "marketing", "logistics", "printing", "design"]):
         tds_guess = "194C"
 
+    vname = vendor_match.group(1).strip() if vendor_match else "CloudScale Infra India Pvt Ltd"
+    hsn = hsn_match.group(1) if hsn_match else "998314"
+    desc = desc_match.group(1).strip() if desc_match else "Cloud infrastructure & managed services"
+    cat = categorize_expense(desc, hsn, vname)
+
     return {
-        "vendor_name": vendor_match.group(1).strip() if vendor_match else "CloudScale Infra India Pvt Ltd",
+        "vendor_name": vname,
         "vendor_gstin": extracted_gstin,
         "vendor_state_code": extracted_gstin[:2] if len(extracted_gstin) >= 2 else "29",
         "invoice_number": extracted_inv,
         "invoice_date": extracted_date,
         "due_date": due_dt,
-        "hsn_sac": hsn_match.group(1) if hsn_match else "998314",
-        "description": desc_match.group(1).strip() if desc_match else "Cloud infrastructure & managed services",
+        "hsn_sac": hsn,
+        "description": desc,
         "taxable_amount": extracted_taxable,
         "gst_rate": extracted_rate,
         "tds_section": tds_guess,
+        "expense_account_code": cat["account_code"],
+        "expense_account_name": cat["account_name"],
+        "expense_category_reason": cat["reason"],
         "ocr_confidence": min(confidence, 0.99),
     }
 
@@ -352,13 +550,20 @@ def match_bank_transaction(
     if txn["txn_type"] == "DEBIT":
         candidates = conn.execute(
             """
-            SELECT id, vendor_name, invoice_number, net_payable, gross_amount
+            SELECT id, vendor_name, invoice_number, net_payable, gross_amount,
+                   COALESCE(balance_due, net_payable) AS balance_due,
+                   COALESCE(payment_status, 'unpaid') AS payment_status
             FROM bills
-            WHERE tenant_id = ? AND status IN ('approved', 'posted')
+            WHERE tenant_id = ?
+              AND status IN ('approved', 'posted')
+              AND COALESCE(payment_status, 'unpaid') != 'paid'
             """,
             (tenant_id,),
         ).fetchall()
         for bill in candidates:
+            outstanding = round(float(bill["balance_due"]), 2)
+            if outstanding <= 0.01:
+                continue
             inv_no = bill["invoice_number"].upper()
             vname = bill["vendor_name"].upper().split()[0]
             if inv_no in desc or inv_no in utr:
@@ -369,21 +574,21 @@ def match_bank_transaction(
                     "match_confidence": 0.98,
                     "match_reason": f"Exact invoice ref '{bill['invoice_number']}' found in narration",
                 }
-            if abs(float(bill["net_payable"]) - amount) <= 1.0 and vname in desc:
+            if abs(outstanding - amount) <= 1.0 and vname in desc:
                 return {
                     "match_status": "suggested",
                     "matched_doc_type": "bill",
                     "matched_doc_id": bill["id"],
                     "match_confidence": 0.95,
-                    "match_reason": f"Exact net payable ₹{bill['net_payable']:,.2f} + vendor '{vname}' match",
+                    "match_reason": f"Exact balance due ₹{outstanding:,.2f} + vendor '{vname}' match",
                 }
-            if abs(float(bill["net_payable"]) - amount) <= 0.5:
+            if abs(outstanding - amount) <= 0.5:
                 return {
                     "match_status": "suggested",
                     "matched_doc_type": "bill",
                     "matched_doc_id": bill["id"],
                     "match_confidence": 0.84,
-                    "match_reason": f"Amount matches net payable ₹{bill['net_payable']:,.2f} (verify vendor)",
+                    "match_reason": f"Amount matches balance due ₹{outstanding:,.2f} (verify vendor)",
                 }
     else:
         candidates = conn.execute(

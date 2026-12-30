@@ -43,6 +43,11 @@
           <span>Bills &amp; Exceptions</span>
           <span class="nav-badge" id="badge-exceptions" hidden>0</span>
         </button>
+        <button type="button" class="nav-item" data-view="vendor-payments">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 7H3V5h18v2zm0 4H3v8h18v-8zm-2 5h-4v-2h4v2z"/></svg>
+          <span>Vendor Payments</span>
+          <span class="nav-badge neutral" id="badge-vendor-due" hidden>0</span>
+        </button>
         <button type="button" class="nav-item" data-view="invoices">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 14H4V8h16v10zm-2-5H6v-2h12v2z"/></svg>
           <span>Sales &amp; AR</span>
@@ -477,6 +482,128 @@
           </p>
           <div id="integrations-grid" class="integrations-grid"></div>
         </section>
+
+        <!-- Vendor Payments Management View -->
+        <section id="view-vendor-payments" class="view" hidden>
+          <div class="toolbar">
+            <p class="muted">MSME Sec 43B(h) 45-day tracking, maker-checker payout batches, multi-bill settlements, vendor credits &amp; TDS challans.</p>
+            <div class="row-actions">
+              <button type="button" id="btn-vp-credit" class="btn btn-secondary btn-sm">+ Advance / Credit</button>
+              <button type="button" id="btn-vp-challan" class="btn btn-secondary btn-sm">+ TDS Challan</button>
+              <button type="button" id="btn-vp-batch" class="btn btn-secondary btn-sm">+ Payout Batch</button>
+              <button type="button" id="btn-vp-pay" class="btn btn-primary btn-sm">+ Record Vendor Payment</button>
+            </div>
+          </div>
+
+          <div class="kpi-grid kpi-grid-compact" id="vp-kpis"></div>
+
+          <article class="panel">
+            <div class="panel-head">
+              <h2>Due-Date &amp; MSME 43B(h) Payment Reminders</h2>
+              <span class="panel-meta">Bills overdue or due within 10 days</span>
+            </div>
+            <div id="vp-reminders"></div>
+          </article>
+
+          <article class="panel">
+            <div class="panel-head">
+              <h2>Payout Batches &amp; Bank File Exports</h2>
+              <span class="panel-meta">Maker-checker: Draft → Scheduled → Approved → Executed</span>
+            </div>
+            <div tabindex="0" role="region" aria-label="Vendor payout batches" class="table-wrapper inner-table">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Batch / Mode</th>
+                    <th>Bills</th>
+                    <th class="num">Total Amount</th>
+                    <th>Status</th>
+                    <th>Bank Export</th>
+                    <th>Workflow Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="vp-batches-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+
+          <div class="two-col">
+            <article class="panel">
+              <div class="panel-head">
+                <h2>Direct &amp; Batch Vendor Payments</h2>
+                <span class="panel-meta">Settled vouchers &amp; UTRs</span>
+              </div>
+              <div tabindex="0" role="region" aria-label="Vendor payments history" class="table-wrapper inner-table">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Payment / Vendor</th>
+                      <th>Date / Mode</th>
+                      <th class="num">Amount</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody id="vp-payments-tbody"></tbody>
+                </table>
+              </div>
+            </article>
+
+            <article class="panel">
+              <div class="panel-head">
+                <h2>Vendor Advances &amp; Credit Notes</h2>
+                <span class="panel-meta">Unapplied balances</span>
+              </div>
+              <div tabindex="0" role="region" aria-label="Vendor credits and advances" class="table-wrapper inner-table">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Ref / Vendor</th>
+                      <th>Type</th>
+                      <th class="num">Unapplied</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="vp-credits-tbody"></tbody>
+                </table>
+              </div>
+            </article>
+          </div>
+
+          <article class="panel">
+            <div class="panel-head">
+              <h2>TDS Payable Summary &amp; Challans</h2>
+              <a id="dl-tds-26q" class="btn btn-ghost btn-sm" download>Download Form 26Q CSV</a>
+            </div>
+            <div class="two-col">
+              <div tabindex="0" role="region" aria-label="TDS section summary" class="table-wrapper inner-table">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Section</th>
+                      <th class="num">Deducted</th>
+                      <th class="num">Deposited</th>
+                      <th class="num">Balance Due</th>
+                    </tr>
+                  </thead>
+                  <tbody id="vp-tds-tbody"></tbody>
+                </table>
+              </div>
+              <div tabindex="0" role="region" aria-label="TDS challans" class="table-wrapper inner-table">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Challan / BSR</th>
+                      <th>Section</th>
+                      <th>Deposit Date</th>
+                      <th class="num">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody id="vp-challans-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </article>
+        </section>
       </main>
     </div>
   </div>
@@ -501,6 +628,7 @@
         <label for="ocr-raw-text">Or paste bill email / PDF text to run OCR extraction:</label>
         <textarea id="ocr-raw-text" rows="3" placeholder="Vendor: Apex Legal Advisors&#10;GSTIN: 27AABCA9988D1Z4&#10;Invoice No: AL-2026-441  Date: 2026-12-28  HSN: 998211&#10;Description: Legal retainer & contract review&#10;Taxable Amount: 55000  GST @ 18%"></textarea>
         <div class="ocr-actions">
+          <span id="ocr-engine-badge" class="badge info" style="margin-inline-end:auto">OCRia-nano Ready</span>
           <button type="button" id="btn-sample-ocr" class="btn btn-ghost btn-sm">Fill sample bill</button>
           <button type="button" id="btn-sample-dup" class="btn btn-ghost btn-sm">Test duplicate detection</button>
           <button type="button" id="btn-run-ocr" class="btn btn-secondary btn-sm">Extract Draft Fields</button>
@@ -524,6 +652,10 @@
           <div class="field">
             <label for="b-inv-date">Invoice Date <span aria-hidden="true">*</span></label>
             <input id="b-inv-date" name="invoice_date" type="date" required>
+          </div>
+          <div class="field">
+            <label for="b-due-date">Payment Due Date</label>
+            <input id="b-due-date" name="due_date" type="date">
           </div>
           <div class="field">
             <label for="b-hsn">HSN / SAC</label>
@@ -551,7 +683,20 @@
               <option value="194J_PROF">194J(b) — Professional (10%)</option>
               <option value="194C">194C — Contractor (2%)</option>
               <option value="194C_IND">194C — Contractor Ind. (1%)</option>
-              <option value="194I">194I — Rent (10%)</option>
+              <option value="194I">194I — Rent Land/Bldg (10%)</option>
+              <option value="194I_PLANT">194I(a) — Plant/Equip Rent (2%)</option>
+              <option value="194H">194H — Commission (2%)</option>
+              <option value="194Q">194Q — Purchase Goods (0.1%)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="b-expense-account">Expense Category (GL)</label>
+            <select id="b-expense-account" name="expense_account_code">
+              <option value="5010" selected>5010 — Cloud &amp; Software Expenses</option>
+              <option value="5020">5020 — Professional &amp; Legal Fees</option>
+              <option value="5030">5030 — Office Rent</option>
+              <option value="5040">5040 — Marketing &amp; Contractor Expenses</option>
+              <option value="5050">5050 — Bank Charges</option>
             </select>
           </div>
         </div>
@@ -821,6 +966,164 @@
         <div class="dialog-foot">
           <button type="button" class="btn btn-ghost" data-close-dialog="dialog-integration">Cancel</button>
           <button type="submit" class="btn btn-primary">Save Configuration</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Native Modal: Direct Vendor Payment -->
+  <dialog id="dialog-vendor-pay" closedby="any" aria-labelledby="dialog-vp-pay-title">
+    <div class="dialog-head">
+      <h2 id="dialog-vp-pay-title">Record Vendor Payment</h2>
+      <button type="button" class="btn btn-ghost btn-icon" data-close-dialog="dialog-vendor-pay" aria-label="Close modal">✕</button>
+    </div>
+    <div class="dialog-body">
+      <form id="vp-pay-form" method="POST" novalidate>
+        <div class="form-grid">
+          <div class="field">
+            <label for="vp-pay-vendor">Vendor <span aria-hidden="true">*</span></label>
+            <select id="vp-pay-vendor" name="vendor_id" required></select>
+          </div>
+          <div class="field">
+            <label for="vp-pay-bill">Open Bill to Settle <span aria-hidden="true">*</span></label>
+            <select id="vp-pay-bill" name="bill_id" required></select>
+          </div>
+          <div class="field">
+            <label for="vp-pay-amt">Amount (₹) <span aria-hidden="true">*</span></label>
+            <input id="vp-pay-amt" name="amount" type="number" step="0.01" min="1" required>
+          </div>
+          <div class="field">
+            <label for="vp-pay-mode">Payment Rail</label>
+            <select id="vp-pay-mode" name="payment_mode">
+              <option value="NEFT" selected>NEFT</option>
+              <option value="RTGS">RTGS (≥ ₹2,00,000)</option>
+              <option value="IMPS">IMPS (≤ ₹5,00,000)</option>
+              <option value="UPI">UPI (≤ ₹1,00,000)</option>
+            </select>
+          </div>
+        </div>
+        <div class="field" style="margin-top:0.5rem">
+          <label for="vp-pay-utr">Bank UTR / Reference</label>
+          <input id="vp-pay-utr" name="utr_ref" type="text" class="mono" placeholder="UTR20261230001">
+        </div>
+        <div id="vp-pay-error" class="form-error" role="alert" hidden></div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-ghost" data-close-dialog="dialog-vendor-pay">Cancel</button>
+          <button type="submit" class="btn btn-primary">Post Payment Voucher</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Native Modal: Create Payout Batch -->
+  <dialog id="dialog-batch" closedby="any" aria-labelledby="dialog-batch-title">
+    <div class="dialog-head">
+      <h2 id="dialog-batch-title">Create Vendor Payout Batch</h2>
+      <button type="button" class="btn btn-ghost btn-icon" data-close-dialog="dialog-batch" aria-label="Close modal">✕</button>
+    </div>
+    <div class="dialog-body">
+      <form id="batch-form" method="POST" novalidate>
+        <div class="form-grid">
+          <div class="field">
+            <label for="batch-name">Batch Name <span aria-hidden="true">*</span></label>
+            <input id="batch-name" name="batch_name" type="text" value="Weekly Vendor Payout Run" required>
+          </div>
+          <div class="field">
+            <label for="batch-mode">Payment Mode</label>
+            <select id="batch-mode" name="payment_mode">
+              <option value="NEFT" selected>NEFT</option>
+              <option value="RTGS">RTGS</option>
+              <option value="IMPS">IMPS</option>
+              <option value="UPI">UPI</option>
+            </select>
+          </div>
+        </div>
+        <div class="field" style="margin-top:0.5rem">
+          <label for="batch-bill-select">Select Unpaid Posted/Approved Bill <span aria-hidden="true">*</span></label>
+          <select id="batch-bill-select" name="bill_id" required></select>
+        </div>
+        <div id="batch-form-error" class="form-error" role="alert" hidden></div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-ghost" data-close-dialog="dialog-batch">Cancel</button>
+          <button type="submit" class="btn btn-primary">Create Draft Batch</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Native Modal: Vendor Advance / Credit Note -->
+  <dialog id="dialog-credit" closedby="any" aria-labelledby="dialog-credit-title">
+    <div class="dialog-head">
+      <h2 id="dialog-credit-title">Record Vendor Advance / Credit Note</h2>
+      <button type="button" class="btn btn-ghost btn-icon" data-close-dialog="dialog-credit" aria-label="Close modal">✕</button>
+    </div>
+    <div class="dialog-body">
+      <form id="credit-form" method="POST" novalidate>
+        <div class="form-grid">
+          <div class="field">
+            <label for="cr-vendor">Vendor <span aria-hidden="true">*</span></label>
+            <select id="cr-vendor" name="vendor_id" required></select>
+          </div>
+          <div class="field">
+            <label for="cr-type">Type</label>
+            <select id="cr-type" name="credit_type">
+              <option value="ADVANCE">Vendor Advance</option>
+              <option value="CREDIT_NOTE">Vendor Credit Note</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cr-ref">Reference Number <span aria-hidden="true">*</span></label>
+            <input id="cr-ref" name="reference_number" type="text" class="mono" placeholder="ADV-2026-01" required>
+          </div>
+          <div class="field">
+            <label for="cr-amt">Amount (₹) <span aria-hidden="true">*</span></label>
+            <input id="cr-amt" name="total_amount" type="number" step="0.01" min="1" required>
+          </div>
+        </div>
+        <div id="credit-form-error" class="form-error" role="alert" hidden></div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-ghost" data-close-dialog="dialog-credit">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save &amp; Post</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Native Modal: Record TDS Challan -->
+  <dialog id="dialog-challan" closedby="any" aria-labelledby="dialog-challan-title">
+    <div class="dialog-head">
+      <h2 id="dialog-challan-title">Record TDS Challan (ITNS 281)</h2>
+      <button type="button" class="btn btn-ghost btn-icon" data-close-dialog="dialog-challan" aria-label="Close modal">✕</button>
+    </div>
+    <div class="dialog-body">
+      <form id="challan-form" method="POST" novalidate>
+        <div class="form-grid">
+          <div class="field">
+            <label for="ch-no">Challan Serial No <span aria-hidden="true">*</span></label>
+            <input id="ch-no" name="challan_number" type="text" class="mono" placeholder="CHL-2627-001" required>
+          </div>
+          <div class="field">
+            <label for="ch-bsr">BSR Code (7 digits) <span aria-hidden="true">*</span></label>
+            <input id="ch-bsr" name="bsr_code" type="text" class="mono" maxlength="7" value="0510002" required>
+          </div>
+          <div class="field">
+            <label for="ch-section">TDS Section</label>
+            <select id="ch-section" name="tds_section">
+              <option value="194J_TECH">194J(a) — Technical</option>
+              <option value="194J_PROF">194J(b) — Professional</option>
+              <option value="194C">194C — Contractor</option>
+              <option value="194I">194I — Rent</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="ch-amt">Amount Deposited (₹) <span aria-hidden="true">*</span></label>
+            <input id="ch-amt" name="amount" type="number" step="0.01" min="1" required>
+          </div>
+        </div>
+        <div id="challan-form-error" class="form-error" role="alert" hidden></div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-ghost" data-close-dialog="dialog-challan">Cancel</button>
+          <button type="submit" class="btn btn-primary">Record Challan</button>
         </div>
       </form>
     </div>

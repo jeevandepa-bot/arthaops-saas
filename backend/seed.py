@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from .db import (
     INTEGRATION_CATALOG,
     RULE_VERSION,
+    backfill_bill_balances,
     db_tx,
     init_db,
     new_id,
@@ -16,11 +17,18 @@ from .db import (
     utc_now,
     write_audit,
 )
-from .rules import compute_gst_split, compute_tds, check_bill_exceptions, match_bank_transaction
+from .rules import (
+    check_bill_exceptions,
+    compute_gst_split,
+    compute_msme_due_date,
+    compute_tds,
+    match_bank_transaction,
+)
 
 STANDARD_COA = [
     ("1010", "HDFC Current A/c - 4821", "Asset"),
     ("1100", "Accounts Receivable", "Asset"),
+    ("1150", "Vendor Advances", "Asset"),
     ("1210", "Input CGST", "Asset"),
     ("1220", "Input SGST", "Asset"),
     ("1230", "Input IGST", "Asset"),
@@ -111,26 +119,103 @@ def _seed_tenant_data(conn, tenant_id, name, gstin, pan, state_code, state_name,
 
     # Vendors (all GSTINs carry valid mod-36 check characters)
     vendors_data = [
-        ("CloudScale Infra India Pvt Ltd", "29AABCC1234D1Z7", "AABCC1234D", "29", "194J_TECH", "XXXX-XXXX-8912", "HDFC0001245", 1, 240000),
-        ("Desai & Rao Chartered Accountants", "27AAFFD5678E1ZA", "AAFFD5678E", "27", "194J_PROF", "XXXX-XXXX-3310", "ICIC0000412", 1, 180000),
-        ("WeWork Space India Pvt Ltd", "29AABCW9012F1ZB", "AABCW9012F", "29", "194I", "XXXX-XXXX-7721", "KOTAK000031", 1, 720000),
-        ("PixelCraft Digital Agency LLP", "27AABCP3456G1ZG", "AABCP3456G", "27", "194C", "XXXX-XXXX-9988", "UTIB0000921", 0, 95000),
+        {
+            "name": "CloudScale Infra India Pvt Ltd",
+            "gstin": "29AABCC1234D1Z7",
+            "pan": "AABCC1234D",
+            "state_code": "29",
+            "tds_section": "194J_TECH",
+            "bank_account_masked": "XXXX-XXXX-8912",
+            "bank_ifsc": "HDFC0001245",
+            "verified": 1,
+            "fy_paid_cumulative": 240000,
+            "msme_udyam_number": "UDYAM-KA-01-0041298",
+            "msme_category": "Small",
+            "msme_activity": "Services",
+            "msme_credit_days": 30,
+            "pan_status": "valid",
+            "upi_vpa": "cloudscale@hdfcbank",
+            "vendor_email": "billing@cloudscaleinfra.in",
+            "vendor_phone": "+91-8041229900",
+        },
+        {
+            "name": "Desai & Rao Chartered Accountants",
+            "gstin": "27AAFFD5678E1ZA",
+            "pan": "AAFFD5678E",
+            "state_code": "27",
+            "tds_section": "194J_PROF",
+            "bank_account_masked": "XXXX-XXXX-3310",
+            "bank_ifsc": "ICIC0000412",
+            "verified": 1,
+            "fy_paid_cumulative": 180000,
+            "msme_udyam_number": "UDYAM-MH-19-0082314",
+            "msme_category": "Micro",
+            "msme_activity": "Services",
+            "msme_credit_days": 15,
+            "pan_status": "valid",
+            "upi_vpa": "desairao@icici",
+            "vendor_email": "accounts@desairao.in",
+            "vendor_phone": "+91-2240118822",
+        },
+        {
+            "name": "WeWork Space India Pvt Ltd",
+            "gstin": "29AABCW9012F1ZB",
+            "pan": "AABCW9012F",
+            "state_code": "29",
+            "tds_section": "194I",
+            "bank_account_masked": "XXXX-XXXX-7721",
+            "bank_ifsc": "KKBK0000431",
+            "verified": 1,
+            "fy_paid_cumulative": 720000,
+            "msme_udyam_number": None,
+            "msme_category": "None",
+            "msme_activity": None,
+            "msme_credit_days": 30,
+            "pan_status": "valid",
+            "upi_vpa": None,
+            "vendor_email": "ar-india@wework.example.in",
+            "vendor_phone": "+91-8067113300",
+        },
+        {
+            "name": "PixelCraft Digital Agency LLP",
+            "gstin": "27AABCP3456G1ZG",
+            "pan": "AABCP3456G",
+            "state_code": "27",
+            "tds_section": "194C",
+            "bank_account_masked": "XXXX-XXXX-9988",
+            "bank_ifsc": "UTIB0000921",
+            "verified": 0,
+            "fy_paid_cumulative": 95000,
+            "msme_udyam_number": "UDYAM-MH-18-0115672",
+            "msme_category": "Micro",
+            "msme_activity": "Services",
+            "msme_credit_days": 15,
+            "pan_status": "valid",
+            "upi_vpa": "pixelcraft@okaxis",
+            "vendor_email": "finance@pixelcraft.in",
+            "vendor_phone": "+91-2266554433",
+        },
     ]
     vendor_ids = {}
-    for vname, vgstin, vpan, vstate, tds_sec, bank, ifsc, verified, cum in vendors_data:
+    for v in vendors_data:
         vid = new_id("vnd")
-        vendor_ids[vname] = vid
+        vendor_ids[v["name"]] = vid
         conn.execute(
             """
             INSERT INTO vendors (
                 id, tenant_id, name, gstin, pan, state_code, default_tds_section,
                 bank_account_masked, bank_ifsc, beneficiary_verified, beneficiary_changed_at,
-                fy_paid_cumulative, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                fy_paid_cumulative, msme_udyam_number, msme_category, msme_activity,
+                msme_credit_days, pan_status, upi_vpa, vendor_email, vendor_phone, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                vid, tenant_id, vname, vgstin, vpan, vstate, tds_sec, bank, ifsc,
-                verified, None if verified else "2026-12-26T10:15:00Z", cum, now,
+                vid, tenant_id, v["name"], v["gstin"], v["pan"], v["state_code"], v["tds_section"],
+                v["bank_account_masked"], v["bank_ifsc"], v["verified"],
+                None if v["verified"] else "2026-12-26T10:15:00Z", v["fy_paid_cumulative"],
+                v["msme_udyam_number"], v["msme_category"], v["msme_activity"],
+                v["msme_credit_days"], v["pan_status"], v["upi_vpa"],
+                v["vendor_email"], v["vendor_phone"], now,
             ),
         )
 
@@ -214,10 +299,20 @@ def _seed_tenant_data(conn, tenant_id, name, gstin, pan, state_code, state_name,
 
     created_bills = {}
     for spec in bills_spec:
-        vname, vgstin, _, vstate, _, _, _, _, cum = spec["vendor"]
+        v = spec["vendor"]
+        vname = v["name"]
+        vgstin = v["gstin"]
+        vstate = v["state_code"]
+        cum = v["fy_paid_cumulative"]
         gst = compute_gst_split(spec["taxable"], spec["rate"], vstate, state_code)
-        tds = compute_tds(spec["taxable"], spec["tds"], cum)
+        tds = compute_tds(spec["taxable"], spec["tds"], cum, v["pan_status"])
         net_payable = round(gst["gross_amount"] - tds["tds_amount"], 2)
+        msme_due, _ = compute_msme_due_date(
+            spec["inv_date"],
+            v["msme_category"],
+            v["msme_activity"] or "",
+            v["msme_credit_days"],
+        )
         bid = new_id("bill")
         exceptions = check_bill_exceptions(
             conn,
@@ -270,8 +365,10 @@ def _seed_tenant_data(conn, tenant_id, name, gstin, pan, state_code, state_name,
                 tds_section, tds_rate, tds_amount, net_payable,
                 source_type, source_filename, ocr_confidence, status, exceptions_json,
                 rule_version, maker_id, checker_id, voucher_id, idempotency_key,
-                beneficiary_reapproval_required, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                beneficiary_reapproval_required, amount_paid, credit_note_adjusted,
+                advance_adjusted, balance_due, payment_status, acceptance_date,
+                msme_due_date, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 bid, tenant_id, vendor_ids[vname], vname, vgstin, vstate,
@@ -280,7 +377,8 @@ def _seed_tenant_data(conn, tenant_id, name, gstin, pan, state_code, state_name,
                 tds["tds_section"], tds["tds_rate"], tds["tds_amount"], net_payable,
                 "email_ocr", f"{spec['inv_no']}.pdf", 0.96, final_status, json.dumps(exceptions),
                 RULE_VERSION, "Rohan Mehta (Maker)", "Priya Nair (Checker)" if spec["post_it"] else None,
-                voucher_id, idem if spec["post_it"] else None, 1 if spec["reapprove"] else 0, now, now,
+                voucher_id, idem if spec["post_it"] else None, 1 if spec["reapprove"] else 0,
+                0.0, 0.0, 0.0, net_payable, "unpaid", spec["inv_date"], msme_due, now, now,
             ),
         )
         created_bills[spec["inv_no"]] = (bid, net_payable, vname)
@@ -415,10 +513,19 @@ def ensure_seeded() -> None:
         if count == 0:
             from .firestore_sync import hydrate_from_firestore
             hydrate_from_firestore(conn)
+            backfill_bill_balances(conn)
             count = conn.execute("SELECT COUNT(*) AS c FROM tenants").fetchone()["c"]
         if count > 0:
-            # Ensure existing tenants also have default integration rows after schema upgrade
+            # Ensure existing tenants also have full STANDARD_COA and default integration rows after schema upgrade
             for r in conn.execute("SELECT id FROM tenants").fetchall():
+                for code, acc_name, acc_type in STANDARD_COA:
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO accounts (id, tenant_id, code, name, type, is_system)
+                        VALUES (?, ?, ?, ?, ?, 1)
+                        """,
+                        (new_id("acc"), r["id"], code, acc_name, acc_type),
+                    )
                 for item in INTEGRATION_CATALOG:
                     conn.execute(
                         """

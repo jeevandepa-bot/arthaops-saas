@@ -32,6 +32,7 @@
   const VIEW_META = {
     overview: ['Owner & CA Overview', 'Real-time cash, exceptions, GST/TDS compliance & pilot gates'],
     bills: ['Bills & Exception Queue', 'OCR draft intake, duplicate checks, Auto-TDS & maker-checker posting'],
+    'vendor-payments': ['Vendor Payments Management', 'MSME 43B(h) reminders, payout batches, bank files, credits & TDS challans'],
     invoices: ['Sales & Receivables (AR)', 'Quick GST invoicing with CGST/SGST/IGST split, reminders & collections'],
     bank: ['Bank Reconciliation', 'CSV upload & deterministic matching — settlement posts only on confirm'],
     ims: ['GST IMS & Statutory Compliance', 'IMS actions editable before GSTR-3B filing • TDS, PF/ESI & MCA deadlines'],
@@ -937,11 +938,173 @@
     `).join('');
   }
 
+  async function tryOcriaNanoBrowser(file) {
+    // Lightweight browser-side OCRia-nano / LiteParse attempt with graceful fallback to server OCR
+    if (!file || (!file.type.startsWith('image/') && !file.name.toLowerCase().endsWith('.pdf'))) {
+      return null;
+    }
+    try {
+      const mod = await import(/* @vite-ignore */ 'https://esm.sh/@llamaindex/liteparse@latest');
+      if (mod && (mod.LiteParse || mod.OcriaNano)) {
+        const parser = mod.LiteParse ? new mod.LiteParse({ ocr: 'ocria-nano' }) : null;
+        if (parser && typeof parser.parseFile === 'function') {
+          const out = await parser.parseFile(file);
+          const text = typeof out === 'string' ? out : (out && (out.markdown || out.text)) || '';
+          if (text.trim().length >= 10) return { text, engine: 'OCRia-nano (Browser)' };
+        }
+      }
+    } catch {
+      // Offline / CSP / CDN unavailable — caller falls back seamlessly to server OCR
+    }
+    return null;
+  }
+
+  async function loadVendorPayments() {
+    const t = encodeURIComponent(state.tenantId);
+    const [aging, reminders, batches, payments, credits, tds, challans, vendors, bills] = await Promise.all([
+      api(`/api/payables/aging?tenant_id=${t}`),
+      api(`/api/payables/reminders?tenant_id=${t}&within_days=15`),
+      api(`/api/payment-batches?tenant_id=${t}`),
+      api(`/api/payments/vendors?tenant_id=${t}`),
+      api(`/api/vendor-credits?tenant_id=${t}`),
+      api(`/api/tds/summary?tenant_id=${t}`),
+      api(`/api/tds/challans?tenant_id=${t}`),
+      api(`/api/vendors?tenant_id=${t}`),
+      api(`/api/bills?tenant_id=${t}`),
+    ]);
+
+    state.cache.vendors = vendors;
+    state.cache.bills = bills;
+    document.getElementById('dl-tds-26q').href = `/api/exports/tds-26q-csv?tenant_id=${t}`;
+
+    const badge = document.getElementById('badge-vendor-due');
+    if (badge) {
+      badge.textContent = reminders.count;
+      badge.hidden = !reminders.count;
+    }
+
+    const totalTdsBal = (tds.sections || []).reduce((s, r) => s + Number(r.balance_due || 0), 0);
+    const totalUnapplied = credits.reduce((s, c) => s + Number(c.unapplied_amount || 0), 0);
+
+    document.getElementById('vp-kpis').innerHTML = `
+      <div class="kpi-card accent">
+        <div class="kpi-label">Open Payables (AP)</div>
+        <div class="kpi-value mono">${inr(aging.ap_total)}</div>
+        <div class="kpi-note">${(aging.vendors || []).length} vendor(s) with open balance</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">MSME 43B(h) Overdue</div>
+        <div class="kpi-value mono">${inr(aging.msme_overdue_total)}</div>
+        <div class="kpi-note">${(aging.msme_at_risk || []).length} bill(s) at risk (≤7d / past due)</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Unapplied Vendor Credits</div>
+        <div class="kpi-value mono">${inr(totalUnapplied)}</div>
+        <div class="kpi-note">${credits.length} advance / credit note(s)</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">TDS Balance Payable</div>
+        <div class="kpi-value mono">${inr(totalTdsBal)}</div>
+        <div class="kpi-note">${challans.length} challan(s) recorded</div>
+      </div>
+    `;
+
+    const remEl = document.getElementById('vp-reminders');
+    remEl.innerHTML = reminders.reminders.length
+      ? reminders.reminders.map((r) => `
+          <div class="sub-item" style="padding:0.55rem 0;border-bottom:1px solid var(--border);">
+            <div>
+              <strong>${esc(r.invoice_number)}</strong> — ${esc(r.vendor_name)}
+              ${r.msme_category && r.msme_category !== 'None' ? `<span class="badge warn" style="margin-inline-start:0.35rem">MSME ${esc(r.msme_category)}</span>` : ''}
+              <span class="badge muted" style="margin-inline-start:0.35rem">${esc(r.expense_account_code)} ${esc(r.expense_account_name)}</span>
+              <div class="cell-sub">Due ${esc(r.due_date)} (${r.days_to_due < 0 ? `${Math.abs(r.days_to_due)}d overdue` : `in ${r.days_to_due}d`})${r.msme_due_date ? ` · 43B(h): ${esc(r.msme_due_date)}` : ''}</div>
+            </div>
+            <div class="row-actions">
+              <span class="mono" style="align-self:center;font-weight:600;margin-inline-end:0.3rem">${inrExact(r.outstanding)}</span>
+              <span class="badge ${r.urgency === 'critical' ? 'danger' : r.urgency === 'msme_43bh' ? 'warn' : 'info'}">${esc(r.urgency.toUpperCase())}</span>
+              <button type="button" class="btn btn-ghost btn-sm" data-copy-reminder="${esc(r.reminder_text)}">Copy Reminder</button>
+              <button type="button" class="btn btn-primary btn-sm" data-pay-bill-quick="${esc(r.bill_id)}" data-vendor-id="${esc(r.vendor_id || '')}" data-amt="${r.outstanding}">Pay Now</button>
+            </div>
+          </div>
+        `).join('')
+      : `<div class="empty-state"><p class="muted">No overdue or upcoming vendor bills in the next 15 days.</p></div>`;
+
+    document.getElementById('vp-batches-tbody').innerHTML = batches.length
+      ? batches.map((b) => `
+          <tr>
+            <td><div class="cell-primary mono">${esc(b.batch_number || b.id)}</div><div class="cell-sub">${esc(b.batch_name)} · ${esc(b.payment_mode)}</div></td>
+            <td class="mono">${b.item_count || (b.items ? b.items.length : 0)}</td>
+            <td class="num"><strong>${inrExact(b.total_amount)}</strong></td>
+            <td>${statusBadge(b.status)}</td>
+            <td>
+              <div class="row-actions">
+                <a class="btn btn-ghost btn-sm" href="/api/exports/payout-batch-csv?tenant_id=${t}&batch_id=${encodeURIComponent(b.id)}&bank_format=HDFC_ENET" download>HDFC</a>
+                <a class="btn btn-ghost btn-sm" href="/api/exports/payout-batch-csv?tenant_id=${t}&batch_id=${encodeURIComponent(b.id)}&bank_format=ICICI_CIB" download>ICICI</a>
+                <a class="btn btn-ghost btn-sm" href="/api/exports/payout-batch-csv?tenant_id=${t}&batch_id=${encodeURIComponent(b.id)}&bank_format=SBI_CMP" download>SBI</a>
+              </div>
+            </td>
+            <td>
+              <div class="row-actions">
+                ${b.status === 'draft' ? `<button type="button" class="btn btn-secondary btn-sm" data-batch-action="schedule" data-batch-id="${esc(b.id)}">Schedule</button>` : ''}
+                ${b.status === 'scheduled' ? `<button type="button" class="btn btn-primary btn-sm" data-batch-action="approve" data-batch-id="${esc(b.id)}">Approve</button>` : ''}
+                ${b.status === 'approved' ? `<button type="button" class="btn btn-primary btn-sm" data-batch-action="execute" data-batch-id="${esc(b.id)}">Execute</button>` : ''}
+              </div>
+            </td>
+          </tr>
+        `).join('')
+      : `<tr><td colspan="6"><div class="empty-state"><p class="muted">No payout batches yet. Create a batch to schedule &amp; export bank payout files.</p></div></td></tr>`;
+
+    document.getElementById('vp-payments-tbody').innerHTML = payments.length
+      ? payments.map((p) => `
+          <tr>
+            <td><div class="cell-primary mono">${esc(p.payment_number || p.id)}</div><div class="cell-sub">${esc(p.vendor_name)}</div></td>
+            <td class="mono">${esc(p.payment_date)} · ${esc(p.payment_mode)}<div class="cell-sub">${esc(p.utr_ref || '—')}</div></td>
+            <td class="num"><strong>${inrExact(p.total_amount)}</strong></td>
+            <td>${statusBadge(p.status)}</td>
+          </tr>
+        `).join('')
+      : `<tr><td colspan="4"><div class="empty-state"><p class="muted">No vendor payments posted yet.</p></div></td></tr>`;
+
+    document.getElementById('vp-credits-tbody').innerHTML = credits.length
+      ? credits.map((c) => `
+          <tr>
+            <td><div class="cell-primary mono">${esc(c.reference_number)}</div><div class="cell-sub">${esc(c.vendor_name)}</div></td>
+            <td><span class="badge info">${esc(c.credit_type)}</span></td>
+            <td class="num"><strong>${inrExact(c.unapplied_amount)}</strong></td>
+            <td>${Number(c.unapplied_amount) > 0 ? `<button type="button" class="btn btn-secondary btn-sm" data-apply-credit="${esc(c.id)}" data-vendor-id="${esc(c.vendor_id)}" data-amt="${c.unapplied_amount}">Apply to Bill</button>` : '<span class="badge ok">Applied</span>'}</td>
+          </tr>
+        `).join('')
+      : `<tr><td colspan="4"><div class="empty-state"><p class="muted">No vendor advances or credit notes recorded.</p></div></td></tr>`;
+
+    document.getElementById('vp-tds-tbody').innerHTML = (tds.sections || []).length
+      ? tds.sections.map((s) => `
+          <tr>
+            <td class="mono"><strong>${esc(s.tds_section)}</strong></td>
+            <td class="num">${inrExact(s.tds_deducted)}</td>
+            <td class="num">${inrExact(s.tds_deposited)}</td>
+            <td class="num"><strong>${inrExact(s.balance_due)}</strong></td>
+          </tr>
+        `).join('')
+      : `<tr><td colspan="4" class="muted" style="text-align:center;padding:1rem;">No TDS deductions yet.</td></tr>`;
+
+    document.getElementById('vp-challans-tbody').innerHTML = challans.length
+      ? challans.map((ch) => `
+          <tr>
+            <td><div class="cell-primary mono">${esc(ch.challan_number)}</div><div class="cell-sub mono">BSR ${esc(ch.bsr_code)}</div></td>
+            <td class="mono">${esc(ch.tds_section)}</td>
+            <td class="mono">${esc(ch.deposit_date)}</td>
+            <td class="num"><strong>${inrExact(ch.amount)}</strong></td>
+          </tr>
+        `).join('')
+      : `<tr><td colspan="4" class="muted" style="text-align:center;padding:1rem;">No TDS challans recorded.</td></tr>`;
+  }
+
   async function loadActiveView() {
     if (!state.tenantId) return;
     try {
       if (state.activeView === 'overview') await loadOverview();
       else if (state.activeView === 'bills') await loadBills();
+      else if (state.activeView === 'vendor-payments') await loadVendorPayments();
       else if (state.activeView === 'invoices') await loadInvoices();
       else if (state.activeView === 'bank') await loadBank();
       else if (state.activeView === 'ims') await loadIms();
@@ -1006,17 +1169,21 @@
     }
   }
 
-  function populateBillForm(parsed) {
+  function populateBillForm(parsed, engineLabel = 'ArthaOps Server OCR') {
     if (!parsed) return;
     if (parsed.vendor_name) document.getElementById('b-vendor-name').value = parsed.vendor_name;
     if (parsed.vendor_gstin) document.getElementById('b-vendor-gstin').value = parsed.vendor_gstin;
     if (parsed.invoice_number) document.getElementById('b-inv-no').value = parsed.invoice_number;
     if (parsed.invoice_date) document.getElementById('b-inv-date').value = parsed.invoice_date;
+    if (parsed.due_date) document.getElementById('b-due-date').value = parsed.due_date;
     if (parsed.hsn_sac) document.getElementById('b-hsn').value = parsed.hsn_sac;
     if (parsed.taxable_amount != null) document.getElementById('b-taxable').value = parsed.taxable_amount;
     if (parsed.gst_rate != null) document.getElementById('b-gst-rate').value = String(parsed.gst_rate);
     if (parsed.tds_section) document.getElementById('b-tds').value = parsed.tds_section;
+    if (parsed.expense_account_code) document.getElementById('b-expense-account').value = parsed.expense_account_code;
     if (parsed.description) document.getElementById('b-desc').value = parsed.description;
+    const badge = document.getElementById('ocr-engine-badge');
+    if (badge) badge.textContent = `${engineLabel} · ${Math.round((parsed.ocr_confidence || 0.94) * 100)}%`;
   }
 
   // --- Event Wiring ---
@@ -1225,19 +1392,31 @@
     document.getElementById('btn-open-invoice').addEventListener('click', openInvModal);
     document.getElementById('btn-ar-create').addEventListener('click', openInvModal);
 
-    // Drag & Drop Bill File Upload (/api/bills/upload-file with fallback)
+    // Drag & Drop Bill File Upload (OCRia-nano browser-first -> server /api/bills/upload-file fallback)
     wireDropzone('bill-dropzone', 'bill-file-input', async (file) => {
       const statusEl = document.getElementById('bill-file-status');
-      statusEl.textContent = `Uploading & extracting ${file.name}…`;
+      statusEl.textContent = `Running OCRia-nano / extraction on ${file.name}…`;
       try {
+        const nano = await tryOcriaNanoBrowser(file);
+        if (nano && nano.text) {
+          document.getElementById('ocr-raw-text').value = nano.text;
+          const parsed = await api('/api/bills/parse-ocr', {
+            method: 'POST',
+            body: JSON.stringify({ raw_text: nano.text }),
+          });
+          populateBillForm(parsed, nano.engine);
+          statusEl.textContent = `${nano.engine}: extracted ${file.name} & categorized GL ${parsed.expense_account_code}`;
+          toast(`OCRia-nano extracted ${file.name}`, 'ok');
+          return;
+        }
         const fd = new FormData();
         fd.append('file', file);
         const parsed = await api(`/api/bills/upload-file?tenant_id=${encodeURIComponent(state.tenantId)}`, {
           method: 'POST',
           body: fd,
         });
-        populateBillForm(parsed);
-        statusEl.textContent = `Extracted ${file.name} (${Math.round((parsed.ocr_confidence || 0.94) * 100)}% confidence)`;
+        populateBillForm(parsed, 'ArthaOps Server OCR');
+        statusEl.textContent = `Extracted ${file.name} (${Math.round((parsed.ocr_confidence || 0.94) * 100)}% · GL ${parsed.expense_account_code || '5010'})`;
         toast(`OCR extracted from ${file.name}`, 'ok');
       } catch (err) {
         if (err.status === 404 || err.status === 405) {
@@ -1245,7 +1424,7 @@
             const raw = await file.text();
             document.getElementById('ocr-raw-text').value = raw;
             const parsed = await api('/api/bills/parse-ocr', { method: 'POST', body: JSON.stringify({ raw_text: raw }) });
-            populateBillForm(parsed);
+            populateBillForm(parsed, 'Text Parser');
             statusEl.textContent = `Parsed text from ${file.name}`;
             toast(`Parsed ${file.name} via OCR fallback.`, 'ok');
           } else {
@@ -1333,11 +1512,13 @@
               vendor_gstin: fd.get('vendor_gstin'),
               invoice_number: fd.get('invoice_number'),
               invoice_date: fd.get('invoice_date'),
+              due_date: fd.get('due_date') || null,
               hsn_sac: fd.get('hsn_sac') || '998314',
               description: fd.get('description'),
               taxable_amount: Number(fd.get('taxable_amount')),
               gst_rate: Number(fd.get('gst_rate')),
               tds_section: fd.get('tds_section'),
+              expense_account_code: fd.get('expense_account_code') || null,
               beneficiary_changed: Boolean(fd.get('beneficiary_changed')),
             }),
           });
@@ -1687,7 +1868,234 @@
         document.getElementById('int-account').value = item ? (item.account_ref || '') : '';
         document.getElementById('int-secret-hint').value = item ? (item.secret_hint || '') : '';
         document.getElementById('dialog-integration').showModal();
+        return;
       }
+
+      const copyRemBtn = e.target.closest('[data-copy-reminder]');
+      if (copyRemBtn) {
+        await copyText(copyRemBtn.dataset.copyReminder, 'Payment reminder copied');
+        return;
+      }
+
+      const quickPayBtn = e.target.closest('[data-pay-bill-quick]');
+      if (quickPayBtn) {
+        openVendorPayModal(quickPayBtn.dataset.vendorId, quickPayBtn.dataset.payBillQuick, quickPayBtn.dataset.amt);
+        return;
+      }
+
+      const batchBtn = e.target.closest('[data-batch-action]');
+      if (batchBtn) {
+        const act = batchBtn.dataset.batchAction;
+        const bid = batchBtn.dataset.batchId;
+        await withBusy(batchBtn, async () => {
+          try {
+            await api(`/api/payment-batches/${encodeURIComponent(bid)}/${act}?tenant_id=${encodeURIComponent(state.tenantId)}`, {
+              method: 'POST',
+              body: JSON.stringify({ actor: 'Priya Nair (Checker)', actor_role: 'Accountant' }),
+            });
+            toast(`Batch ${act}d successfully.`, 'ok');
+            await loadVendorPayments();
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+        });
+        return;
+      }
+
+      const applyCreditBtn = e.target.closest('[data-apply-credit]');
+      if (applyCreditBtn) {
+        const cid = applyCreditBtn.dataset.applyCredit;
+        const vid = applyCreditBtn.dataset.vendorId;
+        const maxAmt = Number(applyCreditBtn.dataset.amt || 0);
+        const openBill = (state.cache.bills || []).find(
+          (b) => b.vendor_id === vid && ['approved', 'posted'].includes(b.status) && b.payment_status !== 'paid'
+        );
+        if (!openBill) return toast('No open posted/approved bill for this vendor to apply credit to.', 'error');
+        const applyAmt = Math.min(maxAmt, Number(openBill.balance_due || openBill.net_payable));
+        await withBusy(applyCreditBtn, async () => {
+          try {
+            await api(`/api/vendor-credits/${encodeURIComponent(cid)}/apply?tenant_id=${encodeURIComponent(state.tenantId)}`, {
+              method: 'POST',
+              body: JSON.stringify({ bill_id: openBill.id, amount: applyAmt, actor: 'Priya Nair (Checker)' }),
+            });
+            toast(`Applied ${inrExact(applyAmt)} to ${openBill.invoice_number}.`, 'ok');
+            await loadVendorPayments();
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+        });
+      }
+    });
+
+    // --- Vendor Payments Modal Helpers & Submissions ---
+    function openVendorPayModal(preVendorId = '', preBillId = '', preAmt = '') {
+      const vendors = state.cache.vendors || [];
+      const openBills = (state.cache.bills || []).filter(
+        (b) => ['approved', 'posted'].includes(b.status) && b.payment_status !== 'paid'
+      );
+      const vSel = document.getElementById('vp-pay-vendor');
+      const bSel = document.getElementById('vp-pay-bill');
+      vSel.innerHTML = vendors.map((v) => `<option value="${esc(v.id)}">${esc(v.name)}</option>`).join('');
+      if (preVendorId) vSel.value = preVendorId;
+      const syncBills = () => {
+        const vid = vSel.value;
+        const vBills = openBills.filter((b) => b.vendor_id === vid);
+        bSel.innerHTML = vBills.length
+          ? vBills.map((b) => `<option value="${esc(b.id)}">${esc(b.invoice_number)} (Due ${inrExact(b.balance_due ?? b.net_payable)})</option>`).join('')
+          : '<option value="">No open posted bills for vendor</option>';
+        if (preBillId && vBills.some((b) => b.id === preBillId)) bSel.value = preBillId;
+        const picked = vBills.find((b) => b.id === bSel.value);
+        document.getElementById('vp-pay-amt').value = preAmt || (picked ? (picked.balance_due ?? picked.net_payable) : '');
+      };
+      vSel.onchange = () => syncBills();
+      bSel.onchange = () => {
+        const picked = openBills.find((b) => b.id === bSel.value);
+        if (picked) document.getElementById('vp-pay-amt').value = picked.balance_due ?? picked.net_payable;
+      };
+      syncBills();
+      document.getElementById('vp-pay-error').hidden = true;
+      document.getElementById('dialog-vendor-pay').showModal();
+    }
+
+    document.getElementById('btn-vp-pay').addEventListener('click', () => openVendorPayModal());
+
+    document.getElementById('btn-vp-batch').addEventListener('click', () => {
+      const openBills = (state.cache.bills || []).filter(
+        (b) => ['approved', 'posted'].includes(b.status) && b.payment_status !== 'paid'
+      );
+      const bSel = document.getElementById('batch-bill-select');
+      bSel.innerHTML = openBills.length
+        ? openBills.map((b) => `<option value="${esc(b.id)}">${esc(b.invoice_number)} — ${esc(b.vendor_name)} (${inrExact(b.balance_due ?? b.net_payable)})</option>`).join('')
+        : '<option value="">No open posted bills available</option>';
+      document.getElementById('batch-form-error').hidden = true;
+      document.getElementById('dialog-batch').showModal();
+    });
+
+    document.getElementById('btn-vp-credit').addEventListener('click', () => {
+      const vendors = state.cache.vendors || [];
+      document.getElementById('cr-vendor').innerHTML = vendors.map((v) => `<option value="${esc(v.id)}">${esc(v.name)}</option>`).join('');
+      document.getElementById('credit-form-error').hidden = true;
+      document.getElementById('dialog-credit').showModal();
+    });
+
+    document.getElementById('btn-vp-challan').addEventListener('click', () => {
+      document.getElementById('challan-form-error').hidden = true;
+      document.getElementById('dialog-challan').showModal();
+    });
+
+    document.getElementById('vp-pay-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.currentTarget;
+      const errEl = document.getElementById('vp-pay-error');
+      errEl.hidden = true;
+      if (!form.reportValidity()) return;
+      const fd = new FormData(form);
+      await withBusy(form.querySelector('button[type="submit"]'), async () => {
+        try {
+          await api('/api/payments/vendors', {
+            method: 'POST',
+            body: JSON.stringify({
+              tenant_id: state.tenantId,
+              vendor_id: fd.get('vendor_id'),
+              payment_mode: fd.get('payment_mode'),
+              utr_ref: fd.get('utr_ref') || null,
+              allocations: [{ bill_id: fd.get('bill_id'), amount: Number(fd.get('amount')) }],
+            }),
+          });
+          document.getElementById('dialog-vendor-pay').close();
+          toast('Vendor payment voucher posted.', 'ok');
+          await loadVendorPayments();
+        } catch (err) {
+          errEl.textContent = err.message;
+          errEl.hidden = false;
+        }
+      });
+    });
+
+    document.getElementById('batch-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.currentTarget;
+      const errEl = document.getElementById('batch-form-error');
+      errEl.hidden = true;
+      if (!form.reportValidity()) return;
+      const fd = new FormData(form);
+      await withBusy(form.querySelector('button[type="submit"]'), async () => {
+        try {
+          await api('/api/payment-batches', {
+            method: 'POST',
+            body: JSON.stringify({
+              tenant_id: state.tenantId,
+              batch_name: fd.get('batch_name'),
+              payment_mode: fd.get('payment_mode'),
+              items: [{ bill_id: fd.get('bill_id') }],
+            }),
+          });
+          document.getElementById('dialog-batch').close();
+          toast('Draft payout batch created.', 'ok');
+          await loadVendorPayments();
+        } catch (err) {
+          errEl.textContent = err.message;
+          errEl.hidden = false;
+        }
+      });
+    });
+
+    document.getElementById('credit-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.currentTarget;
+      const errEl = document.getElementById('credit-form-error');
+      errEl.hidden = true;
+      if (!form.reportValidity()) return;
+      const fd = new FormData(form);
+      await withBusy(form.querySelector('button[type="submit"]'), async () => {
+        try {
+          await api('/api/vendor-credits', {
+            method: 'POST',
+            body: JSON.stringify({
+              tenant_id: state.tenantId,
+              vendor_id: fd.get('vendor_id'),
+              credit_type: fd.get('credit_type'),
+              reference_number: fd.get('reference_number'),
+              total_amount: Number(fd.get('total_amount')),
+            }),
+          });
+          document.getElementById('dialog-credit').close();
+          toast('Vendor advance / credit saved.', 'ok');
+          await loadVendorPayments();
+        } catch (err) {
+          errEl.textContent = err.message;
+          errEl.hidden = false;
+        }
+      });
+    });
+
+    document.getElementById('challan-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.currentTarget;
+      const errEl = document.getElementById('challan-form-error');
+      errEl.hidden = true;
+      if (!form.reportValidity()) return;
+      const fd = new FormData(form);
+      await withBusy(form.querySelector('button[type="submit"]'), async () => {
+        try {
+          await api('/api/tds/challans', {
+            method: 'POST',
+            body: JSON.stringify({
+              tenant_id: state.tenantId,
+              challan_number: fd.get('challan_number'),
+              bsr_code: fd.get('bsr_code'),
+              tds_section: fd.get('tds_section'),
+              amount: Number(fd.get('amount')),
+            }),
+          });
+          document.getElementById('dialog-challan').close();
+          toast('TDS challan recorded.', 'ok');
+          await loadVendorPayments();
+        } catch (err) {
+          errEl.textContent = err.message;
+          errEl.hidden = false;
+        }
+      });
     });
   });
 })();
