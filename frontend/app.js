@@ -1487,8 +1487,8 @@
               toast(`OCRia-nano-1.5 extracted ${file.name}`, 'ok');
               return;
             }
-          } catch {
-            // Fall through to image Tesseract or server pypdf
+          } catch (ocriaErr) {
+            statusEl.textContent = `OCRia-nano skipped (${ocriaErr && ocriaErr.message ? ocriaErr.message : 'unavailable'}), using fallback OCR…`;
           }
         }
 

@@ -493,13 +493,22 @@ def _parse_indian_date(raw: str) -> Optional[str]:
     return None
 
 
+def _is_readable_text(text: str) -> bool:
+    if not text or len(text.strip()) < 8:
+        return False
+    # Reject Latin-1 binary stream garbage (high ratio of non-ASCII control/extended chars)
+    sample = text[:1000]
+    good = sum(1 for ch in sample if ch.isascii() and (ch.isalnum() or ch in " \n\r\t.,:/@-#%&()₹*+"))
+    return (good / max(1, len(sample))) >= 0.65
+
+
 def parse_bill_text_ocr(raw_text: str) -> Dict[str, Any]:
     """
     Deterministic Indian invoice OCR/text parser.
     Handles digital PDF text, Tesseract/OCRia-nano output, and forwarded emails.
     """
     text = (raw_text or "").strip()
-    if len(text) < 8:
+    if not _is_readable_text(text):
         return {
             "ocr_needed": True,
             "vendor_name": "",
@@ -729,7 +738,7 @@ def match_bank_transaction(
 def extract_text_from_upload(filename: str, content: bytes) -> str:
     """
     Extracts readable text from uploaded .txt, .csv, or digital .pdf files using pypdf.
-    Binary images (.png/.jpg/.webp) return '' so browser-side OCR (Tesseract/OCRia-nano) handles them.
+    Scanned PDFs and binary images return '' so browser-side OCR (OCRia-nano / Tesseract.js) handles them.
     """
     ext = (filename or "").lower().rsplit(".", 1)[-1] if "." in (filename or "") else "txt"
     if ext in ("png", "jpg", "jpeg", "webp", "gif", "bmp", "tiff"):
@@ -742,17 +751,10 @@ def extract_text_from_upload(filename: str, content: bytes) -> str:
             reader = PdfReader(io.BytesIO(content))
             pages_text = [(page.extract_text() or "").strip() for page in reader.pages[:10]]
             combined = "\n".join(p for p in pages_text if p)
-            if len(combined) >= 15:
+            if _is_readable_text(combined):
                 return combined
         except Exception:
             pass
-        # Fallback for uncompressed PDF literal strings
-        raw = content.decode("latin-1", errors="ignore")
-        parens = re.findall(r"\(([^()\\]{3,200})\)", raw)
-        if parens:
-            joined = "\n".join(s.strip() for s in parens if re.search(r"[A-Za-z0-9]", s))
-            if len(joined) >= 20:
-                return joined
         return ""
     return content.decode("utf-8-sig", errors="replace").strip()
 
