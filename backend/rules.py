@@ -708,29 +708,50 @@ def _looks_like_non_vendor_line(ln: str) -> bool:
     return False
 
 
-def _extract_vendor_multi(text: str, gstin: Optional[str]) -> Optional[str]:
-    # 1. Explicit supplier/provider/ECS/beneficiary label (never match "To : M/s ..." or "Supplier GSTIN:")
+def _clean_vendor_candidate(raw: str) -> str:
+    s = re.sub(r"\s+", " ", (raw or "")).strip(" :,-.|")
+    # Strip trailing bank/signature/date noise if merged on same line by PDF extractor
+    s = re.split(
+        r"\b(?:Bank\s*Name|Account\s*No|A/c\s*No|IFSC|Authorised\s*Signatory|Authorized\s*Signatory|Digitally\s*signed|GSTIN|PAN\s*No)\b",
+        s,
+        maxsplit=1,
+        flags=re.I,
+    )[0].strip(" :,-.|")
+    return s[:100]
+
+
+def _extract_vendor_candidates(text: str, gstin: Optional[str]) -> List[str]:
+    candidates: List[str] = []
+
+    def add_cand(val: Optional[str]) -> None:
+        c = _clean_vendor_candidate(val or "")
+        if not c or len(c) < 3:
+            return
+        if re.search(r"^(gstin|pan|state|address|tax\s*invoice|bill\s*to|ship\s*to|to\s*:|recipient|authori[sz]ed|monitoring|providing|oct|nov|dec)", c, re.I):
+            return
+        if c not in candidates:
+            candidates.append(c)
+
+    # 1. Explicit Service Provider / Supplier / Vendor / ECS / Beneficiary labels (with optional newline after colon)
     for m in re.finditer(
-        r"(?:VENDOR|FROM|SUPPLIER|BILLED\s*BY|ISSUED\s*BY|SOLD\s*BY|ECS\s*DETAILS|BENEFICIARY(?:\s*NAME)?|M/S)(?!\s*(?:GSTIN|GST|PAN|CODE|ID|NO))\s*[:\s-]+([^\n,]+)",
+        r"(?:NAME\s*OF\s*SUPPLIER|SERVICE\s*PROVIDER\s*NAME|VENDOR\s*NAME|SUPPLIER\s*NAME|VENDOR|SUPPLIER|BILLED\s*BY|ISSUED\s*BY|SOLD\s*BY|ECS\s*DETAILS|ACCOUNT\s*(?:HOLDER\s*)?NAME|BENEFICIARY(?:\s*NAME)?)(?!\s*(?:GSTIN|GST|PAN|CODE|ID|NO))\s*[:\-]+\s*([^\n]+)",
         text,
         re.I,
     ):
-        ctx = text[max(0, m.start() - 160):m.start()].upper()
-        if any(tag in ctx for tag in ["TO :", "TO:", "SERVICE RECEIVER", "BILL TO", "SHIP TO", "BUYER", "CUSTOMER", "MONITORING OF", "PROJECT OF"]):
+        ctx = text[max(0, m.start() - 180):m.start()].upper()
+        if any(tag in ctx for tag in ["SERVICE RECEIVER", "BILL TO", "SHIP TO", "BUYER", "CUSTOMER"]):
             continue
-        cand = m.group(1).strip()
-        if not re.search(r"authorized\s+signatory|authoris[ed]+\s+signatory|tax\s+invoice|bill\s+to|\bgstin\b", cand, re.I):
-            return cand[:100]
+        add_cand(m.group(1))
 
-    # 2. "For <Company>" signature block (very common on Indian CA/service invoices)
-    for for_m in re.finditer(r"(?:^|\n|\s{2,})For\s+([A-Za-z0-9][A-Za-z0-9 &.,'-]{2,60})", text, re.I):
-        cand = for_m.group(1).strip()
-        if not re.search(r"recipient|office|use|authorized|authoris|payment|services|monitoring|providing|oct|nov|dec|jan|feb|mar", cand, re.I):
-            return cand[:100]
+    # 2. "For <Company>" signature block (almost universal on Indian CA & SME invoices)
+    for for_m in re.finditer(r"(?:^|\n|\s{2,})For\s+([A-Za-z0-9][A-Za-z0-9 &.,'-]{2,70})", text, re.I):
+        cand = _clean_vendor_candidate(for_m.group(1))
+        if not re.search(r"^(recipient|office|use|authorized|authoris|payment|services|monitoring|providing|oct|nov|dec|jan|feb|mar|ireda|project)", cand, re.I):
+            add_cand(cand)
 
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
 
-    # 3. Scan up to 5 lines above supplier GSTIN (handles address/phone between name and GSTIN)
+    # 3. Scan up to 5 lines above supplier GSTIN
     if gstin:
         for idx, ln in enumerate(lines):
             if gstin in ln.upper():
@@ -739,31 +760,34 @@ def _extract_vendor_multi(text: str, gstin: Optional[str]) -> Optional[str]:
                     if re.search(r"^(bill\s*to|ship\s*to|buyer|customer|tax\s*invoice|details\s*of\s*service)", cand, re.I):
                         break
                     if re.search(r"\b(Pvt\.?\s*Ltd\.?|Private\s+Limited|LLP|Limited|Associates|Technologies|Solutions|Consultants|Services|Agency|Industries|Enterprises|Power|Energy|N-?ergy|Solar|Traders|Electricals|Works|Corp)\b", cand, re.I):
-                        return cand[:100]
+                        add_cand(cand)
                 for back in range(1, min(6, idx + 1)):
                     cand = lines[idx - back]
-                    if re.search(r"^(state|state\s*code|details\s*of\s*service)", cand, re.I):
+                    if re.search(r"^(state|state\s*code|details\s*of\s*service|pan|gstin)", cand, re.I):
                         continue
                     if not _looks_like_non_vendor_line(cand):
-                        return cand[:100]
+                        add_cand(cand)
 
-    # 4. Company suffix heuristic in top 15 lines (skipping Bill To / Receiver lines)
-    for ln in lines[:15]:
-        if re.search(r"^(to\s*:|bill\s*to|ship\s*to|buyer|customer|tax\s*invoice|details\s*of\s*service)", ln, re.I):
+    # 4. Top 6 lines header heuristic (excluding To:/Receiver lines)
+    for ln in lines[:8]:
+        if re.search(r"^(to\s*:|bill\s*to|ship\s*to|buyer|customer|details\s*of\s*service)", ln, re.I):
             continue
         if re.search(r"\b(Pvt\.?\s*Ltd\.?|Private\s+Limited|LLP|Limited|Associates|Technologies|Solutions|Consultants|Services|Agency|Industries|Enterprises|Power|Energy|N-?ergy|Solar|Traders|Electricals|Works|Corp)\b", ln, re.I):
-            return ln[:100]
+            add_cand(ln)
+        elif not _looks_like_non_vendor_line(ln):
+            add_cand(ln)
 
-    # 5. Top header business-title heuristic
-    for ln in lines[:6]:
-        if not _looks_like_non_vendor_line(ln):
-            return ln[:100]
-
+    # 5. Email domain fallback
     email_m = re.search(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+)\.[A-Za-z]{2,}", text)
     if email_m and email_m.group(1).lower() not in ("gmail", "yahoo", "outlook", "hotmail", "rediffmail"):
-        return email_m.group(1).replace("-", " ").title()
+        add_cand(email_m.group(1).replace("-", " ").title())
 
-    return None
+    return candidates[:6]
+
+
+def _extract_vendor_multi(text: str, gstin: Optional[str]) -> Optional[str]:
+    cands = _extract_vendor_candidates(text, gstin)
+    return cands[0] if cands else None
 
 
 def _extract_hsn_multi(text: str) -> str:
@@ -864,7 +888,8 @@ def parse_bill_text_ocr(raw_text: str) -> Dict[str, Any]:
     extracted_date, due_dt = _extract_dates_multi(text)
     hsn = _extract_hsn_multi(text)
     hsn_info = lookup_hsn_sac(hsn)
-    vname = _extract_vendor_multi(text, extracted_gstin) or "CloudScale Infra India Pvt Ltd"
+    cands = _extract_vendor_candidates(text, extracted_gstin)
+    vname = cands[0] if cands else "CloudScale Infra India Pvt Ltd"
     extracted_taxable, extracted_rate = _extract_amounts_and_gst(text, hsn_info)
 
     desc_match = re.search(r"(?:DESC(?:RIPTION)?|SERVICE|FOR|PARTICULARS|ITEM)[:\s-]+([^\n]+)", text, re.I)
@@ -890,6 +915,7 @@ def parse_bill_text_ocr(raw_text: str) -> Dict[str, Any]:
     return {
         "ocr_needed": False,
         "vendor_name": vname,
+        "vendor_candidates": cands,
         "vendor_gstin": final_gstin,
         "vendor_state_code": final_gstin[:2] if len(final_gstin) >= 2 else "29",
         "invoice_number": final_inv,

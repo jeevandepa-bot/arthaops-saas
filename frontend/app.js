@@ -1308,7 +1308,19 @@
 
   function populateBillForm(parsed, engineLabel = 'ArthaOps Server OCR') {
     if (!parsed) return;
-    if (parsed.vendor_name) document.getElementById('b-vendor-name').value = parsed.vendor_name;
+    if (parsed.vendor_name !== undefined) document.getElementById('b-vendor-name').value = parsed.vendor_name || '';
+    const vdl = document.getElementById('vendor-candidates-list');
+    if (vdl) {
+      const seen = new Set();
+      const opts = [];
+      (parsed.vendor_candidates || []).forEach((c) => {
+        if (c && !seen.has(c)) { seen.add(c); opts.push(`<option value="${esc(c)}">Detected from invoice</option>`); }
+      });
+      (state.cache.vendors || []).forEach((v) => {
+        if (v.name && !seen.has(v.name)) { seen.add(v.name); opts.push(`<option value="${esc(v.name)}">Saved vendor (${esc(v.gstin)})</option>`); }
+      });
+      vdl.innerHTML = opts.join('');
+    }
     if (parsed.vendor_gstin) document.getElementById('b-vendor-gstin').value = parsed.vendor_gstin;
     if (parsed.invoice_number) document.getElementById('b-inv-no').value = parsed.invoice_number;
     if (parsed.invoice_date) document.getElementById('b-inv-date').value = parsed.invoice_date;
