@@ -6,7 +6,10 @@ AI/OCR extracts and suggests; deterministic rules validate tax, duplicates, thre
 """
 
 import re
-import sqlite3
+try:
+    import pysqlite3.dbapi2 as sqlite3
+except ImportError:
+    import sqlite3
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 

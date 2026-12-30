@@ -8,4 +8,5 @@ data/*.db-shm
 .env
 .venv/
 venv/
+vendor/
 .DS_Store

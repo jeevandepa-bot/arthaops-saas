@@ -412,6 +412,10 @@ def ensure_seeded() -> None:
     init_db()
     with db_tx() as conn:
         count = conn.execute("SELECT COUNT(*) AS c FROM tenants").fetchone()["c"]
+        if count == 0:
+            from .firestore_sync import hydrate_from_firestore
+            hydrate_from_firestore(conn)
+            count = conn.execute("SELECT COUNT(*) AS c FROM tenants").fetchone()["c"]
         if count > 0:
             # Ensure existing tenants also have default integration rows after schema upgrade
             for r in conn.execute("SELECT id FROM tenants").fetchall():

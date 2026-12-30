@@ -1,11 +1,10 @@
 [build]
   publish = "frontend"
 
-# Proxy /api/* to your deployed FastAPI backend (e.g. Render, Railway, or Cloud Run)
-# Replace https://your-arthaops-backend.onrender.com with your live backend URL before deploying.
+# Proxy /api/* to the live FastAPI + Firestore backend on Google Cloud Run
 [[redirects]]
   from = "/api/*"
-  to = "https://your-arthaops-backend.onrender.com/api/:splat"
+  to = "https://arthaops-441759044782.asia-south1.run.app/api/:splat"
   status = 200
   force = true
 

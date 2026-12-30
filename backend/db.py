@@ -12,7 +12,10 @@ Key accounting & control invariants (per Build Plan v1.0 & GPT Comments):
 
 import json
 import os
-import sqlite3
+try:
+    import pysqlite3.dbapi2 as sqlite3
+except ImportError:
+    import sqlite3
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -46,9 +49,13 @@ def get_connection() -> sqlite3.Connection:
 @contextmanager
 def db_tx():
     conn = get_connection()
+    before_changes = conn.total_changes
     try:
         yield conn
         conn.commit()
+        if conn.total_changes > before_changes:
+            from .firestore_sync import push_snapshot
+            push_snapshot(conn)
     except Exception:
         conn.rollback()
         raise

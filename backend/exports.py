@@ -8,7 +8,10 @@ CA Export generators:
 
 import csv
 import io
-import sqlite3
+try:
+    import pysqlite3.dbapi2 as sqlite3
+except ImportError:
+    import sqlite3
 from xml.sax.saxutils import escape
 
 

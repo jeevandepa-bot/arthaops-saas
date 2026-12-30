@@ -1,0 +1,18 @@
+rules_version = '2';
+
+// Assumed Data Model: Server-managed collection /arthaops_tables/{tableName}/rows/{rowId} (all fields owned and validated by FastAPI Admin SDK backend).
+// Access Matrix: Collection /arthaops_tables/{tableName}/rows/{rowId} -> get/list/create/update/delete: Server Admin SDK only (all direct client access denied).
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // All financial ledger, tenant, bill, invoice, integration, and MCA audit records
+    // are strictly server-owned and written/read exclusively via Firebase Admin SDK.
+    match /arthaops_tables/{tableName}/rows/{rowId} {
+      allow read, write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

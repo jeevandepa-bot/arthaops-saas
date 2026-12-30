@@ -1,0 +1,45 @@
+{
+  "entities": {
+    "Tenant": {
+      "title": "Tenant",
+      "description": "Onboarded Indian SME workspace",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 160 },
+        "gstin": { "type": "string", "maxLength": 15 },
+        "state_code": { "type": "string", "maxLength": 2 }
+      },
+      "required": ["id", "name", "gstin"]
+    },
+    "Bill": {
+      "title": "VendorBill",
+      "description": "Vendor bill with GST/TDS and deterministic exception checks",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "tenant_id": { "type": "string", "maxLength": 64 },
+        "invoice_number": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["id", "tenant_id", "invoice_number", "status"]
+    },
+    "Voucher": {
+      "title": "LedgerVoucher",
+      "description": "Immutable balanced double-entry accounting voucher",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "tenant_id": { "type": "string", "maxLength": 64 },
+        "voucher_number": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "tenant_id", "voucher_number"]
+    }
+  },
+  "firestore": {
+    "/arthaops_tables/{tableName}/rows/{rowId}": {
+      "schema": "Tenant",
+      "description": "Server-managed relational persistence mirror for ArthaOps multi-tenant ledger and workflow tables"
+    }
+  }
+}
