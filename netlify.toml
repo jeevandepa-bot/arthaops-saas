@@ -1,0 +1,22 @@
+[build]
+  publish = "frontend"
+
+# Proxy /api/* to your deployed FastAPI backend (e.g. Render, Railway, or Cloud Run)
+# Replace https://your-arthaops-backend.onrender.com with your live backend URL before deploying.
+[[redirects]]
+  from = "/api/*"
+  to = "https://your-arthaops-backend.onrender.com/api/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/static/*"
+  to = "/:splat"
+  status = 200
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "SAMEORIGIN"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"

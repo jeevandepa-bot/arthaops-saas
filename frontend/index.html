@@ -1,0 +1,833 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>ArthaOps — Indian Financial Automation SaaS</title>
+  <meta name="description" content="Exception-driven financial automation layer for Indian B2B service SMEs and CA practices: OCR bill intake, GST IMS, Auto-TDS, immutable double-entry ledger, bank reconciliation, and Tally XML export.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b6e52'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-family='Inter,Arial,sans-serif' font-size='38' font-weight='700'%3E%E2%82%B9%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar Navigation -->
+    <aside class="sidebar" id="sidebar" aria-label="Main navigation">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">₹</div>
+        <div>
+          <div class="brand-name">ArthaOps</div>
+          <div class="brand-sub">CA Finance Layer</div>
+        </div>
+      </div>
+
+      <div class="tenant-picker-wrap">
+        <div class="tenant-picker-head">
+          <label for="tenant-select" class="field-caption">Client Workspace</label>
+          <button type="button" id="btn-add-client" class="btn-link-sm" title="Onboard a new client workspace">+ Add Client</button>
+        </div>
+        <select id="tenant-select" name="tenant_id" aria-label="Select client workspace"></select>
+        <div id="tenant-gstin" class="tenant-meta mono"></div>
+      </div>
+
+      <nav class="nav-list" aria-label="Workspace modules">
+        <button type="button" class="nav-item active" data-view="overview" aria-current="page">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg>
+          <span>Overview</span>
+        </button>
+        <button type="button" class="nav-item" data-view="bills">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm4 18H6V4h7v5h5v11zM8 13h8v2H8v-2zm0 4h5v2H8v-2z"/></svg>
+          <span>Bills &amp; Exceptions</span>
+          <span class="nav-badge" id="badge-exceptions" hidden>0</span>
+        </button>
+        <button type="button" class="nav-item" data-view="invoices">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 14H4V8h16v10zm-2-5H6v-2h12v2z"/></svg>
+          <span>Sales &amp; AR</span>
+        </button>
+        <button type="button" class="nav-item" data-view="bank">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v7h3v-7H4zm6 0v7h3v-7h-3zM2 22h19v-3H2v3zm14-12v7h3v-7h-3zm-4.5-9L2 6v2h19V6l-9.5-5z"/></svg>
+          <span>Bank Reconciliation</span>
+          <span class="nav-badge neutral" id="badge-bank" hidden>0</span>
+        </button>
+        <button type="button" class="nav-item" data-view="ims">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17z"/></svg>
+          <span>GST IMS &amp; Compliance</span>
+          <span class="nav-badge neutral" id="badge-ims" hidden>0</span>
+        </button>
+        <button type="button" class="nav-item" data-view="parties">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
+          <span>Vendors &amp; Customers</span>
+        </button>
+        <button type="button" class="nav-item" data-view="ledger">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zM6 4h5v8l-2.5-1.5L6 12V4z"/></svg>
+          <span>Ledger &amp; Audit Log</span>
+        </button>
+        <button type="button" class="nav-item" data-view="exports">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
+          <span>CA Export Center</span>
+        </button>
+        <button type="button" class="nav-item" data-view="integrations">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 7h-4v2h4c1.65 0 3 1.35 3 3s-1.35 3-3 3h-4v2h4c2.76 0 5-2.24 5-5s-2.24-5-5-5zm-6 8H7c-1.65 0-3-1.35-3-3s1.35-3 3-3h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-2zm-3-4h8v2H8v-2z"/></svg>
+          <span>Integrations</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="rule-chip">
+          <span class="status-dot ok" aria-hidden="true"></span>
+          <span>Rules: <strong id="rule-version" class="mono">IN-GST-TDS-2026.1</strong></span>
+        </div>
+        <button type="button" id="theme-toggle" class="btn btn-ghost btn-sm" aria-label="Toggle dark mode">
+          <span id="theme-label">Dark mode</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" id="menu-toggle" class="btn btn-ghost btn-icon mobile-only" aria-label="Toggle navigation menu" aria-expanded="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z"/></svg>
+          </button>
+          <div>
+            <h1 id="page-title">Owner &amp; CA Overview</h1>
+            <p id="page-subtitle" class="subtitle">Real-time cash, exceptions, GST/TDS compliance &amp; pilot gates</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" id="btn-open-invoice" class="btn btn-secondary">+ GST Invoice</button>
+          <button type="button" id="btn-open-bill" class="btn btn-primary">+ Upload Bill (OCR)</button>
+        </div>
+      </header>
+
+      <main class="content" id="main-content" tabindex="-1">
+        <!-- Overview View -->
+        <section id="view-overview" class="view active" aria-labelledby="page-title">
+          <div class="kpi-grid" id="kpi-grid"></div>
+
+          <div class="two-col">
+            <article class="panel">
+              <div class="panel-head">
+                <h2>Revenue, Expense &amp; Net Cashflow</h2>
+                <span class="panel-meta">GL &amp; 30d projection (INR)</span>
+              </div>
+              <div id="cashflow-viz" class="viz-box"></div>
+            </article>
+
+            <article class="panel">
+              <div class="panel-head">
+                <h2>Receivables Aging &amp; Overdue</h2>
+                <span class="panel-meta">Open AR buckets (INR)</span>
+              </div>
+              <div id="ar-viz" class="viz-box"></div>
+              <div id="ar-buckets" class="aging-bars"></div>
+              <div id="overdue-list" class="sub-list"></div>
+            </article>
+          </div>
+
+          <div class="two-col">
+            <article class="panel">
+              <div class="panel-head">
+                <h2>Compliance Health</h2>
+                <span class="panel-meta">GST IMS, TDS &amp; MCA readiness</span>
+              </div>
+              <div id="compliance-viz" class="compliance-viz-wrap"></div>
+            </article>
+
+            <article class="panel">
+              <div class="panel-head">
+                <h2>Pilot Gates &amp; Unit Economics</h2>
+                <span class="panel-meta">Per Build Plan §13 Review</span>
+              </div>
+              <div id="pilot-gates" class="gates-grid"></div>
+            </article>
+          </div>
+
+          <article class="panel">
+            <div class="panel-head">
+              <h2>Action Queue Snapshot</h2>
+              <button type="button" class="btn btn-ghost btn-sm" data-goto="bills">Open full queue →</button>
+            </div>
+            <div id="overview-queue"></div>
+          </article>
+        </section>
+
+        <!-- Bills & Exceptions View -->
+        <section id="view-bills" class="view" hidden>
+          <div class="toolbar">
+            <div class="filter-pills" role="tablist" aria-label="Filter bills by status">
+              <button type="button" class="pill active" data-bill-filter="all">All</button>
+              <button type="button" class="pill" data-bill-filter="needs_review">Needs Review</button>
+              <button type="button" class="pill" data-bill-filter="draft">Draft</button>
+              <button type="button" class="pill" data-bill-filter="posted">Posted</button>
+              <button type="button" class="pill" data-bill-filter="paid">Paid</button>
+              <button type="button" class="pill" data-bill-filter="rejected">Rejected</button>
+            </div>
+            <div class="toolbar-right">
+              <div class="search-box">
+                <label for="search-bills" class="visually-hidden">Search bills</label>
+                <input id="search-bills" type="search" class="search-input" data-search-view="bills" placeholder="Search vendor, invoice, GSTIN…">
+                <kbd class="kbd-hint" aria-hidden="true">/</kbd>
+              </div>
+              <button type="button" id="btn-bills-upload" class="btn btn-primary btn-sm">+ Add / OCR Bill</button>
+            </div>
+          </div>
+
+          <div tabindex="0" role="region" aria-labelledby="bills-table-caption" class="table-wrapper">
+            <table class="data-table responsive-stack" style="--label-1:'Invoice / Vendor';--label-2:'Date';--label-3:'GST Split';--label-4:'TDS';--label-5:'Net Payable';--label-6:'Controls & Exceptions';--label-7:'Status';--label-8:'Actions';">
+              <caption id="bills-table-caption" class="visually-hidden">Vendor bills and deterministic exception queue</caption>
+              <thead>
+                <tr>
+                  <th>Invoice / Vendor</th>
+                  <th>Date</th>
+                  <th>GST Split</th>
+                  <th>TDS</th>
+                  <th class="num">Net Payable</th>
+                  <th>Controls &amp; Exceptions</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="bills-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Sales & AR View -->
+        <section id="view-invoices" class="view" hidden>
+          <div class="toolbar">
+            <p class="muted">GST-compliant invoices with CGST/SGST/IGST split, e-Invoice IRN, reminders &amp; payment collection.</p>
+            <div class="toolbar-right">
+              <div class="search-box">
+                <label for="search-invoices" class="visually-hidden">Search sales invoices</label>
+                <input id="search-invoices" type="search" class="search-input" data-search-view="invoices" placeholder="Search customer, invoice, IRN…">
+                <kbd class="kbd-hint" aria-hidden="true">/</kbd>
+              </div>
+              <button type="button" id="btn-ar-create" class="btn btn-primary btn-sm">+ New Sales Invoice</button>
+            </div>
+          </div>
+
+          <div tabindex="0" role="region" aria-labelledby="ar-table-caption" class="table-wrapper">
+            <table class="data-table responsive-stack" style="--label-1:'Invoice / Customer';--label-2:'Dates';--label-3:'HSN/SAC';--label-4:'e-Invoice IRN';--label-5:'Taxable';--label-6:'GST';--label-7:'Total / Paid';--label-8:'Status';--label-9:'Actions';">
+              <caption id="ar-table-caption" class="visually-hidden">Sales invoices and receivables</caption>
+              <thead>
+                <tr>
+                  <th>Invoice / Customer</th>
+                  <th>Dates</th>
+                  <th>HSN/SAC</th>
+                  <th>e-Invoice IRN</th>
+                  <th class="num">Taxable</th>
+                  <th class="num">GST</th>
+                  <th class="num">Total / Paid</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="invoices-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Bank Reconciliation View -->
+        <section id="view-bank" class="view" hidden>
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Import Bank Statement CSV</h2>
+              <button type="button" id="btn-load-sample-csv" class="btn btn-ghost btn-sm">Load Sample CSV</button>
+            </div>
+            <div id="bank-dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop bank statement CSV file here or click to browse">
+              <input id="bank-file-input" type="file" accept=".csv,.txt" class="visually-hidden">
+              <div class="dropzone-icon" aria-hidden="true">📄</div>
+              <div>
+                <div class="dropzone-title">Drop bank statement <code>.csv</code> here, or <span class="link-accent">browse file</span></div>
+                <div class="dropzone-sub">Columns: <code>date,utr,description,amount,type</code> (DEBIT/CREDIT)</div>
+              </div>
+            </div>
+            <form id="bank-csv-form" class="csv-form" style="margin-top:0.75rem">
+              <label for="bank-csv-input" class="visually-hidden">Bank statement CSV text</label>
+              <textarea id="bank-csv-input" name="csv_text" rows="3" placeholder="date,utr,description,amount,type&#10;2026-12-29,UTR99887766,NEFT CR SURYA HEALTHCARE AR-2627-0114,212400,CREDIT"></textarea>
+              <div class="form-row-end">
+                <span class="hint">Deterministic matching runs immediately. Settlement vouchers post only after confirmation.</span>
+                <button type="submit" class="btn btn-primary btn-sm">Import &amp; Match</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="toolbar">
+            <span class="panel-meta">Reconciliation Queue</span>
+            <div class="search-box">
+              <label for="search-bank" class="visually-hidden">Search bank transactions</label>
+              <input id="search-bank" type="search" class="search-input" data-search-view="bank" placeholder="Search UTR, narration, status…">
+              <kbd class="kbd-hint" aria-hidden="true">/</kbd>
+            </div>
+          </div>
+
+          <div tabindex="0" role="region" aria-labelledby="bank-table-caption" class="table-wrapper">
+            <table class="data-table responsive-stack" style="--label-1:'UTR / Narration';--label-2:'Date';--label-3:'Type';--label-4:'Amount';--label-5:'Match Suggestion';--label-6:'Confidence';--label-7:'Status';--label-8:'Action';">
+              <caption id="bank-table-caption" class="visually-hidden">Bank transactions reconciliation queue</caption>
+              <thead>
+                <tr>
+                  <th>UTR / Narration</th>
+                  <th>Date</th>
+                  <th>Type</th>
+                  <th class="num">Amount</th>
+                  <th>Match Suggestion</th>
+                  <th>Confidence</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="bank-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- GST IMS & Compliance View -->
+        <section id="view-ims" class="view" hidden>
+          <div class="notice-bar" role="status">
+            <strong>GSTN IMS Rule Note:</strong>
+            <span id="ims-note">Actions and ITC recomputation remain editable until GSTR-3B filing (not permanently locked on the 14th). Credit notes can only be held pending for 1 tax period.</span>
+          </div>
+
+          <div class="kpi-grid kpi-grid-compact" id="ims-summary"></div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>GST Invoice Management System (IMS)</h2>
+              <span class="panel-meta">Supplier-reported invoices &amp; credit notes</span>
+            </div>
+            <div tabindex="0" role="region" aria-labelledby="ims-table-caption" class="table-wrapper inner-table">
+              <table class="data-table responsive-stack" style="--label-1:'Doc / Supplier';--label-2:'Type / Period';--label-3:'Taxable';--label-4:'GST';--label-5:'Books Status';--label-6:'Current Action';--label-7:'Set Action';">
+                <caption id="ims-table-caption" class="visually-hidden">GST IMS reconciliation items</caption>
+                <thead>
+                  <tr>
+                    <th>Doc / Supplier</th>
+                    <th>Type / Period</th>
+                    <th class="num">Taxable</th>
+                    <th class="num">GST</th>
+                    <th>Books Status</th>
+                    <th>Current Action</th>
+                    <th>Set Action</th>
+                  </tr>
+                </thead>
+                <tbody id="ims-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Statutory Compliance Calendar</h2>
+              <span class="panel-meta">GST, TDS, PF/ESI &amp; MCA deadlines</span>
+            </div>
+            <div id="compliance-list" class="compliance-grid"></div>
+          </div>
+        </section>
+
+        <!-- Vendors & Customers View -->
+        <section id="view-parties" class="view" hidden>
+          <div class="toolbar">
+            <div class="filter-pills" role="tablist" aria-label="Party directory tabs">
+              <button type="button" class="pill active" data-party-tab="vendors">Vendors (AP)</button>
+              <button type="button" class="pill" data-party-tab="customers">Customers (AR)</button>
+            </div>
+            <div class="toolbar-right">
+              <div class="search-box">
+                <label for="search-parties" class="visually-hidden">Search vendors or customers</label>
+                <input id="search-parties" type="search" class="search-input" data-search-view="parties" placeholder="Search name, GSTIN, IFSC…">
+                <kbd class="kbd-hint" aria-hidden="true">/</kbd>
+              </div>
+              <button type="button" id="btn-add-party" class="btn btn-primary btn-sm">+ Add Vendor</button>
+            </div>
+          </div>
+
+          <div id="vendors-panel">
+            <div tabindex="0" role="region" aria-labelledby="vendors-table-caption" class="table-wrapper">
+              <table class="data-table responsive-stack" style="--label-1:'Vendor / GSTIN';--label-2:'Bank & IFSC';--label-3:'TDS Section';--label-4:'FY Paid';--label-5:'Beneficiary Status';--label-6:'Action';">
+                <caption id="vendors-table-caption" class="visually-hidden">Vendor directory and beneficiary bank verification</caption>
+                <thead>
+                  <tr>
+                    <th>Vendor / GSTIN</th>
+                    <th>Bank &amp; IFSC</th>
+                    <th>TDS Section</th>
+                    <th class="num">FY Paid</th>
+                    <th>Beneficiary Status</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody id="vendors-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="customers-panel" hidden>
+            <div tabindex="0" role="region" aria-labelledby="customers-table-caption" class="table-wrapper">
+              <table class="data-table responsive-stack" style="--label-1:'Customer / GSTIN';--label-2:'Contact';--label-3:'State';--label-4:'Credit Terms';">
+                <caption id="customers-table-caption" class="visually-hidden">Customer directory</caption>
+                <thead>
+                  <tr>
+                    <th>Customer / GSTIN</th>
+                    <th>Contact</th>
+                    <th>State</th>
+                    <th class="num">Credit Terms</th>
+                  </tr>
+                </thead>
+                <tbody id="customers-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Immutable Ledger & Audit Log View -->
+        <section id="view-ledger" class="view" hidden>
+          <div class="toolbar">
+            <span class="panel-meta">Balanced double-entry vouchers &amp; MCA Rule 3(1) Edit Log</span>
+            <div class="search-box">
+              <label for="search-ledger" class="visually-hidden">Search vouchers and audit log</label>
+              <input id="search-ledger" type="search" class="search-input" data-search-view="ledger" placeholder="Search voucher, narration, actor…">
+              <kbd class="kbd-hint" aria-hidden="true">/</kbd>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Immutable Double-Entry Vouchers</h2>
+              <span class="panel-meta">Enforced by SQLite triggers — corrections require Reversal Vouchers</span>
+            </div>
+            <div id="vouchers-list" class="vouchers-stack"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>MCA Rule 3(1) Edit Log (Append-Only Audit Trail)</h2>
+              <button type="button" id="btn-export-audit-inline" class="btn btn-ghost btn-sm">Download CSV</button>
+            </div>
+            <div tabindex="0" role="region" aria-labelledby="audit-table-caption" class="table-wrapper inner-table">
+              <table class="data-table responsive-stack" style="--label-1:'Action / Entity';--label-2:'Timestamp (UTC)';--label-3:'Actor';--label-4:'Rule Version';--label-5:'Details';">
+                <caption id="audit-table-caption" class="visually-hidden">MCA Rule 3(1) append-only audit trail</caption>
+                <thead>
+                  <tr>
+                    <th>Action / Entity</th>
+                    <th>Timestamp (UTC)</th>
+                    <th>Actor</th>
+                    <th>Rule Version</th>
+                    <th>Details</th>
+                  </tr>
+                </thead>
+                <tbody id="audit-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- CA Export Center View -->
+        <section id="view-exports" class="view" hidden>
+          <p class="muted">
+            Start alongside Tally rather than requiring full migration. Download clean, auditor-ready files generated directly from the balanced immutable ledger.
+          </p>
+          <div class="exports-grid">
+            <article class="panel export-card">
+              <div class="export-tag">TallyPrime Ready</div>
+              <h3>Tally XML Vouchers Envelope</h3>
+              <p>Complete <code>&lt;ENVELOPE&gt;</code> import file containing all balanced purchase, sales, payment, receipt, and reversal vouchers with deterministic <code>&lt;GUID&gt;</code>.</p>
+              <a id="dl-tally" class="btn btn-primary btn-sm" download>Download Tally XML</a>
+            </article>
+            <article class="panel export-card">
+              <div class="export-tag">GST Working Paper</div>
+              <h3>Purchase Register CSV</h3>
+              <p>Line-by-line vendor bills with GSTIN, HSN/SAC, CGST/SGST/IGST split, TDS section, and linked voucher IDs.</p>
+              <a id="dl-purchase" class="btn btn-secondary btn-sm" download>Download CSV</a>
+            </article>
+            <article class="panel export-card">
+              <div class="export-tag">Quarterly 26Q Prep</div>
+              <h3>TDS Payable Summary CSV</h3>
+              <p>All deducted TDS entries grouped by section (194C, 194J, 194I) with vendor GSTIN and taxable base.</p>
+              <a id="dl-tds" class="btn btn-secondary btn-sm" download>Download CSV</a>
+            </article>
+            <article class="panel export-card">
+              <div class="export-tag">Rule 3(1) Statutory</div>
+              <h3>MCA Edit Log (Audit Trail) CSV</h3>
+              <p>Tamper-evident append-only log of all draft creations, checker approvals, reversals, IMS actions, and rule versions.</p>
+              <a id="dl-audit" class="btn btn-secondary btn-sm" download>Download CSV</a>
+            </article>
+          </div>
+
+          <article class="panel">
+            <div class="panel-head">
+              <h2>TallyPrime Import Checklist</h2>
+              <span class="panel-meta">Safe alongside-Tally workflow</span>
+            </div>
+            <ul class="checklist">
+              <li><strong>Idempotent Re-Imports:</strong> Every <code>&lt;VOUCHER&gt;</code> includes deterministic <code>&lt;GUID&gt;</code> and <code>&lt;REMOTEID&gt;</code> tags so TallyPrime skips duplicates on re-upload.</li>
+              <li><strong>Ledger Master Mapping:</strong> Ensure GL ledgers (e.g., <code>Input CGST</code>, <code>Input SGST</code>, <code>Input IGST</code>, <code>TDS Payable</code>, <code>HDFC Current A/c - 4821</code>) and Party ledgers exist in your Tally company before import.</li>
+              <li><strong>Period Lock &amp; Audit Trail:</strong> Import via <em>Gateway of Tally → Import → Vouchers</em>; verify balanced Dr/Cr totals match the Ledger view.</li>
+              <li><strong>MCA Rule 3(1) Retention:</strong> Archive the Edit Log CSV alongside your 8-year statutory backup on Indian servers.</li>
+            </ul>
+          </article>
+        </section>
+
+        <!-- Integrations / Ready to Link View -->
+        <section id="view-integrations" class="view" hidden>
+          <p class="muted">
+            Connect payment rails, GSTN GSP, and messaging webhooks per client workspace. Webhook secrets are masked; never share raw signing keys.
+          </p>
+          <div id="integrations-grid" class="integrations-grid"></div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Native Modal: Upload / OCR Bill -->
+  <dialog id="dialog-bill" closedby="any" aria-labelledby="dialog-bill-title">
+    <div class="dialog-head">
+      <h2 id="dialog-bill-title">Upload Vendor Bill (OCR Draft)</h2>
+      <button type="button" class="btn btn-ghost btn-icon" data-close-dialog="dialog-bill" aria-label="Close modal">✕</button>
+    </div>
+    <div class="dialog-body">
+      <div id="bill-dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop bill PDF, image, or text file here or click to browse">
+        <input id="bill-file-input" type="file" accept=".pdf,.png,.jpg,.jpeg,.txt" class="visually-hidden">
+        <div class="dropzone-icon" aria-hidden="true">📎</div>
+        <div>
+          <div class="dropzone-title">Drop vendor bill PDF/image/text here, or <span class="link-accent">browse file</span></div>
+          <div class="dropzone-sub" id="bill-file-status">Runs OCR extraction and pre-fills deterministic GST/TDS fields</div>
+        </div>
+      </div>
+
+      <div class="ocr-box">
+        <label for="ocr-raw-text">Or paste bill email / PDF text to run OCR extraction:</label>
+        <textarea id="ocr-raw-text" rows="3" placeholder="Vendor: Apex Legal Advisors&#10;GSTIN: 27AABCA9988D1Z4&#10;Invoice No: AL-2026-441  Date: 2026-12-28  HSN: 998211&#10;Description: Legal retainer & contract review&#10;Taxable Amount: 55000  GST @ 18%"></textarea>
+        <div class="ocr-actions">
+          <button type="button" id="btn-sample-ocr" class="btn btn-ghost btn-sm">Fill sample bill</button>
+          <button type="button" id="btn-sample-dup" class="btn btn-ghost btn-sm">Test duplicate detection</button>
+          <button type="button" id="btn-run-ocr" class="btn btn-secondary btn-sm">Extract Draft Fields</button>
+        </div>
+      </div>
+
+      <form id="bill-form" method="POST" novalidate>
+        <div class="form-grid">
+          <div class="field">
+            <label for="b-vendor-name">Vendor Name <span aria-hidden="true">*</span></label>
+            <input id="b-vendor-name" name="vendor_name" type="text" required autofocus>
+          </div>
+          <div class="field">
+            <label for="b-vendor-gstin">Vendor GSTIN <span aria-hidden="true">*</span></label>
+            <input id="b-vendor-gstin" name="vendor_gstin" type="text" maxlength="15" class="mono" autocorrect="off" autocapitalize="characters" spellcheck="false" required>
+          </div>
+          <div class="field">
+            <label for="b-inv-no">Invoice Number <span aria-hidden="true">*</span></label>
+            <input id="b-inv-no" name="invoice_number" type="text" class="mono" required>
+          </div>
+          <div class="field">
+            <label for="b-inv-date">Invoice Date <span aria-hidden="true">*</span></label>
+            <input id="b-inv-date" name="invoice_date" type="date" required>
+          </div>
+          <div class="field">
+            <label for="b-hsn">HSN / SAC</label>
+            <input id="b-hsn" name="hsn_sac" type="text" inputmode="numeric" value="998314" class="mono">
+          </div>
+          <div class="field">
+            <label for="b-taxable">Taxable Amount (₹) <span aria-hidden="true">*</span></label>
+            <input id="b-taxable" name="taxable_amount" type="number" step="0.01" min="1" required>
+          </div>
+          <div class="field">
+            <label for="b-gst-rate">GST Rate</label>
+            <select id="b-gst-rate" name="gst_rate">
+              <option value="18" selected>18%</option>
+              <option value="12">12%</option>
+              <option value="5">5%</option>
+              <option value="28">28%</option>
+              <option value="0">0% (Exempt)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="b-tds">TDS Section</label>
+            <select id="b-tds" name="tds_section">
+              <option value="NONE">No TDS</option>
+              <option value="194J_TECH" selected>194J(a) — Technical (2%)</option>
+              <option value="194J_PROF">194J(b) — Professional (10%)</option>
+              <option value="194C">194C — Contractor (2%)</option>
+              <option value="194C_IND">194C — Contractor Ind. (1%)</option>
+              <option value="194I">194I — Rent (10%)</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="b-desc">Description <span aria-hidden="true">*</span></label>
+          <input id="b-desc" name="description" type="text" required>
+        </div>
+        <label class="checkbox-inline">
+          <input id="b-beneficiary-changed" type="checkbox" name="beneficiary_changed">
+          <span>Vendor bank details changed (force mandatory re-approval)</span>
+        </label>
+        <div id="bill-form-error" class="form-error" role="alert" hidden></div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-ghost" data-close-dialog="dialog-bill">Cancel</button>
+          <button type="submit" class="btn btn-primary">Run Rules &amp; Save Draft</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Native Modal: New Sales Invoice -->
+  <dialog id="dialog-invoice" closedby="any" aria-labelledby="dialog-invoice-title">
+    <div class="dialog-head">
+      <h2 id="dialog-invoice-title">Create GST Sales Invoice</h2>
+      <button type="button" class="btn btn-ghost btn-icon" data-close-dialog="dialog-invoice" aria-label="Close modal">✕</button>
+    </div>
+    <div class="dialog-body">
+      <form id="invoice-form" method="POST" novalidate>
+        <div class="form-grid">
+          <div class="field">
+            <label for="i-cust-name">Customer Name <span aria-hidden="true">*</span></label>
+            <input id="i-cust-name" name="customer_name" type="text" value="Apex Cloud Systems Pvt Ltd" required autofocus>
+          </div>
+          <div class="field">
+            <label for="i-cust-gstin">Customer GSTIN <span aria-hidden="true">*</span></label>
+            <input id="i-cust-gstin" name="customer_gstin" type="text" maxlength="15" value="27AABCA1234K1Z8" class="mono" autocorrect="off" autocapitalize="characters" spellcheck="false" required>
+          </div>
+          <div class="field">
+            <label for="i-taxable">Taxable Amount (₹) <span aria-hidden="true">*</span></label>
+            <input id="i-taxable" name="taxable_amount" type="number" step="0.01" min="1" value="150000" required>
+          </div>
+          <div class="field">
+            <label for="i-gst-rate">GST Rate</label>
+            <select id="i-gst-rate" name="gst_rate">
+              <option value="18" selected>18%</option>
+              <option value="12">12%</option>
+              <option value="5">5%</option>
+              <option value="0">0%</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="i-hsn">HSN / SAC</label>
+            <input id="i-hsn" name="hsn_sac" type="text" value="998314" class="mono">
+          </div>
+          <div class="field">
+            <label for="i-due-days">Payment Terms (days)</label>
+            <input id="i-due-days" name="due_days" type="number" min="0" max="120" value="15">
+          </div>
+        </div>
+        <div class="field">
+          <label for="i-desc">Service Description <span aria-hidden="true">*</span></label>
+          <input id="i-desc" name="description" type="text" value="Platform implementation & advisory sprint" required>
+        </div>
+        <div id="invoice-form-error" class="form-error" role="alert" hidden></div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-ghost" data-close-dialog="dialog-invoice">Cancel</button>
+          <button type="submit" class="btn btn-primary">Issue &amp; Post to Ledger</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Native Modal: Add Client Workspace -->
+  <dialog id="dialog-tenant" closedby="any" aria-labelledby="dialog-tenant-title">
+    <div class="dialog-head">
+      <h2 id="dialog-tenant-title">Onboard New Client Workspace</h2>
+      <button type="button" class="btn btn-ghost btn-icon" data-close-dialog="dialog-tenant" aria-label="Close modal">✕</button>
+    </div>
+    <div class="dialog-body">
+      <form id="tenant-form" method="POST" novalidate>
+        <div class="form-grid">
+          <div class="field">
+            <label for="t-name">Legal / Trade Name <span aria-hidden="true">*</span></label>
+            <input id="t-name" name="name" type="text" placeholder="e.g. Kaveri FinTech Pvt Ltd" required autofocus>
+          </div>
+          <div class="field">
+            <label for="t-gstin">Company GSTIN <span aria-hidden="true">*</span></label>
+            <input id="t-gstin" name="gstin" type="text" maxlength="15" placeholder="29AABCK1234M1Z5" class="mono" autocorrect="off" autocapitalize="characters" spellcheck="false" aria-describedby="t-gstin-hint" required>
+            <span id="t-gstin-hint" class="hint">15-char GSTIN; state code derived from first 2 digits.</span>
+          </div>
+          <div class="field">
+            <label for="t-fee">Monthly Retainer Fee (₹)</label>
+            <input id="t-fee" name="monthly_fee_inr" type="number" min="0" step="100" value="12000">
+          </div>
+          <div class="field">
+            <label for="t-state">State Name (optional)</label>
+            <input id="t-state" name="state_name" type="text" placeholder="Auto-detected from GSTIN">
+          </div>
+        </div>
+        <div id="tenant-form-error" class="form-error" role="alert" hidden></div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-ghost" data-close-dialog="dialog-tenant">Cancel</button>
+          <button type="submit" class="btn btn-primary">Create Workspace</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Native Modal: Payment Reminder Preview -->
+  <dialog id="dialog-reminder" closedby="any" aria-labelledby="dialog-reminder-title">
+    <div class="dialog-head">
+      <h2 id="dialog-reminder-title">Payment Reminder Preview</h2>
+      <button type="button" class="btn btn-ghost btn-icon" data-close-dialog="dialog-reminder" aria-label="Close modal">✕</button>
+    </div>
+    <div class="dialog-body">
+      <div id="reminder-meta" class="muted"></div>
+      <div class="reminder-block">
+        <div class="reminder-block-head">
+          <strong>WhatsApp Message</strong>
+          <button type="button" id="btn-copy-wa" class="btn btn-secondary btn-sm">Copy WhatsApp</button>
+        </div>
+        <pre id="reminder-wa-text" class="reminder-pre"></pre>
+      </div>
+      <div class="reminder-block">
+        <div class="reminder-block-head">
+          <strong>Email Reminder</strong>
+          <button type="button" id="btn-copy-email" class="btn btn-secondary btn-sm">Copy Email</button>
+        </div>
+        <div class="cell-sub" id="reminder-email-subject" style="margin-bottom:0.35rem"></div>
+        <pre id="reminder-email-text" class="reminder-pre"></pre>
+      </div>
+      <div class="dialog-foot">
+        <button type="button" class="btn btn-ghost" data-close-dialog="dialog-reminder">Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Native Modal: Record AR Payment -->
+  <dialog id="dialog-payment" closedby="any" aria-labelledby="dialog-payment-title">
+    <div class="dialog-head">
+      <h2 id="dialog-payment-title">Record Customer Payment</h2>
+      <button type="button" class="btn btn-ghost btn-icon" data-close-dialog="dialog-payment" aria-label="Close modal">✕</button>
+    </div>
+    <div class="dialog-body">
+      <div id="payment-inv-meta" class="muted"></div>
+      <form id="payment-form" method="POST" novalidate>
+        <input id="p-invoice-id" type="hidden" name="invoice_id">
+        <div class="form-grid">
+          <div class="field">
+            <label for="p-amount">Amount Received (₹) <span aria-hidden="true">*</span></label>
+            <input id="p-amount" name="amount" type="number" step="0.01" min="1" required autofocus>
+          </div>
+          <div class="field">
+            <label for="p-date">Payment Date <span aria-hidden="true">*</span></label>
+            <input id="p-date" name="payment_date" type="date" required>
+          </div>
+          <div class="field">
+            <label for="p-utr">UTR / Reference No.</label>
+            <input id="p-utr" name="utr_ref" type="text" class="mono" placeholder="UTR20261230001">
+          </div>
+          <div class="field">
+            <label for="p-mode">Payment Mode</label>
+            <select id="p-mode" name="mode">
+              <option value="NEFT">NEFT / RTGS</option>
+              <option value="UPI">UPI</option>
+              <option value="IMPS">IMPS</option>
+              <option value="CHEQUE">Cheque</option>
+            </select>
+          </div>
+        </div>
+        <div id="payment-form-error" class="form-error" role="alert" hidden></div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-ghost" data-close-dialog="dialog-payment">Cancel</button>
+          <button type="submit" class="btn btn-primary">Post Receipt Voucher</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Native Modal: Add Vendor / Customer -->
+  <dialog id="dialog-party" closedby="any" aria-labelledby="dialog-party-title">
+    <div class="dialog-head">
+      <h2 id="dialog-party-title">Add Vendor</h2>
+      <button type="button" class="btn btn-ghost btn-icon" data-close-dialog="dialog-party" aria-label="Close modal">✕</button>
+    </div>
+    <div class="dialog-body">
+      <form id="party-form" method="POST" novalidate>
+        <input id="party-kind" type="hidden" name="kind" value="vendors">
+        <div class="form-grid">
+          <div class="field">
+            <label for="pt-name">Name <span aria-hidden="true">*</span></label>
+            <input id="pt-name" name="name" type="text" required autofocus>
+          </div>
+          <div class="field">
+            <label for="pt-gstin">GSTIN <span aria-hidden="true">*</span></label>
+            <input id="pt-gstin" name="gstin" type="text" maxlength="15" class="mono" autocorrect="off" autocapitalize="characters" spellcheck="false" required>
+          </div>
+          <div class="field party-vendor-only">
+            <label for="pt-bank">Bank Account (masked/last 4)</label>
+            <input id="pt-bank" name="bank_account" type="text" class="mono" placeholder="XXXX-4821">
+          </div>
+          <div class="field party-vendor-only">
+            <label for="pt-ifsc">IFSC Code</label>
+            <input id="pt-ifsc" name="ifsc_code" type="text" class="mono" placeholder="HDFC0000240">
+          </div>
+          <div class="field party-vendor-only">
+            <label for="pt-tds">Default TDS Section</label>
+            <select id="pt-tds" name="default_tds_section">
+              <option value="NONE">No TDS</option>
+              <option value="194J_TECH">194J(a) — Technical (2%)</option>
+              <option value="194J_PROF">194J(b) — Professional (10%)</option>
+              <option value="194C">194C — Contractor (2%)</option>
+              <option value="194C_IND">194C — Contractor Ind. (1%)</option>
+              <option value="194I">194I — Rent (10%)</option>
+            </select>
+          </div>
+          <div class="field party-customer-only" hidden>
+            <label for="pt-email">Email</label>
+            <input id="pt-email" name="email" type="email" placeholder="accounts@client.in">
+          </div>
+          <div class="field party-customer-only" hidden>
+            <label for="pt-phone">Phone / WhatsApp</label>
+            <input id="pt-phone" name="phone" type="text" class="mono" placeholder="+91 98200 12345">
+          </div>
+          <div class="field party-customer-only" hidden>
+            <label for="pt-terms">Credit Days</label>
+            <input id="pt-terms" name="credit_days" type="number" min="0" max="120" value="15">
+          </div>
+        </div>
+        <div id="party-form-error" class="form-error" role="alert" hidden></div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-ghost" data-close-dialog="dialog-party">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Native Modal: Configure Integration -->
+  <dialog id="dialog-integration" closedby="any" aria-labelledby="dialog-integration-title">
+    <div class="dialog-head">
+      <h2 id="dialog-integration-title">Configure Integration</h2>
+      <button type="button" class="btn btn-ghost btn-icon" data-close-dialog="dialog-integration" aria-label="Close modal">✕</button>
+    </div>
+    <div class="dialog-body">
+      <div id="int-desc" class="muted"></div>
+      <form id="integration-form" method="POST" novalidate>
+        <input id="int-key" type="hidden" name="key">
+        <div class="field">
+          <label for="int-status">Connection Status</label>
+          <select id="int-status" name="status">
+            <option value="connected">Connected</option>
+            <option value="sandbox">Sandbox</option>
+            <option value="ready_to_link">Ready to Link</option>
+            <option value="disconnected">Disconnected</option>
+          </select>
+        </div>
+        <div class="field" style="margin-top:0.65rem">
+          <label for="int-account">Account / Endpoint Identifier</label>
+          <input id="int-account" name="account_ref" type="text" class="mono" placeholder="e.g. acc_RzpX_4821 or gsp_prod_in">
+        </div>
+        <div class="field" style="margin-top:0.65rem">
+          <label for="int-secret-hint">Secret Hint (last 4 chars only — never paste raw keys)</label>
+          <input id="int-secret-hint" name="secret_hint" type="text" class="mono" placeholder="••••4f9a" maxlength="24">
+        </div>
+        <div id="integration-form-error" class="form-error" role="alert" hidden></div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-ghost" data-close-dialog="dialog-integration">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Configuration</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
