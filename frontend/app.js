@@ -987,8 +987,8 @@
       if (!mod.OcriaNano || !mod.LiteParse) {
         throw new Error('OCRia-nano WASM exports unavailable');
       }
-      if (onProgress) onProgress('Downloading OCRia-nano-1.5 weights (first time only)…');
-      const ocria = await mod.OcriaNano.fromUrl({ scripts: ['latin'], layout: true });
+      if (onProgress) onProgress('Loading OCRia-nano-1.5 (cached after 1st use)…');
+      const ocria = await mod.OcriaNano.fromUrl({ scripts: ['latin'], layout: false });
       return mod.LiteParse.withOcriaNano({ ocrEnabled: true, outputFormat: 'markdown' }, ocria);
     })().catch((err) => {
       _ocriaNanoParserPromise = null;
@@ -1342,6 +1342,9 @@
   // --- Event Wiring ---
 
   document.addEventListener('DOMContentLoaded', async () => {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
     applyDialogClosedByFallback();
     const today = new Date().toISOString().slice(0, 10);
     document.getElementById('b-inv-date').value = today;
