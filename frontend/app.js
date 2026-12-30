@@ -938,12 +938,60 @@
     `).join('');
   }
 
+  let _ocriaNanoParserPromise = null;
+
+  async function getOcriaNanoParser(onProgress) {
+    if (_ocriaNanoParserPromise) return _ocriaNanoParserPromise;
+    _ocriaNanoParserPromise = (async () => {
+      if (onProgress) onProgress('Loading OCRia-nano-1.5 WASM engine…');
+      let mod = null;
+      try {
+        mod = await import('https://cdn.jsdelivr.net/npm/@llamaindex/liteparse-wasm/+esm');
+      } catch {
+        mod = await import('https://esm.sh/@llamaindex/liteparse-wasm');
+      }
+      const initFn = mod.default || mod.init;
+      if (typeof initFn === 'function') await initFn();
+      if (!mod.OcriaNano || !mod.LiteParse) {
+        throw new Error('OCRia-nano WASM exports unavailable');
+      }
+      if (onProgress) onProgress('Downloading OCRia-nano-1.5 weights (first time only)…');
+      const ocria = await mod.OcriaNano.fromUrl({ scripts: ['latin'], layout: true });
+      return mod.LiteParse.withOcriaNano({ ocrEnabled: true, outputFormat: 'markdown' }, ocria);
+    })().catch((err) => {
+      _ocriaNanoParserPromise = null;
+      throw err;
+    });
+    return _ocriaNanoParserPromise;
+  }
+
+  async function runOcriaNanoWasm(file, onProgress) {
+    const parser = await getOcriaNanoParser(onProgress);
+    if (onProgress) onProgress(`Parsing ${file.name} with OCRia-nano-1.5…`);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const res = await parser.parse(bytes);
+    const text = typeof res === 'string'
+      ? res
+      : (res && (res.markdown || res.text || (Array.isArray(res.pages) ? res.pages.map((p) => p.markdown || p.text || '').join('\n') : ''))) || '';
+    return { text: text.trim(), engine: 'OCRia-nano-1.5 (WASM)' };
+  }
+
   async function runBrowserOcr(file, onProgress) {
     if (!file) return null;
     const lower = (file.name || '').toLowerCase();
     const isImage = file.type.startsWith('image/') || /\.(png|jpe?g|webp|bmp|gif)$/.test(lower);
     const isPdf = file.type === 'application/pdf' || lower.endsWith('.pdf');
     if (!isImage && !isPdf) return null;
+
+    // 1. Primary: Official LlamaIndex OCRia-nano-1.5 WASM (text + LayoutNet tables)
+    try {
+      const ocriaRes = await runOcriaNanoWasm(file, onProgress);
+      if (ocriaRes && ocriaRes.text && ocriaRes.text.length >= 8) {
+        return ocriaRes;
+      }
+    } catch {
+      // Fall back to PDF.js + Tesseract.js if WASM/HuggingFace is blocked
+    }
 
     let imageSource = file;
     if (isPdf) {
@@ -963,7 +1011,7 @@
       imageSource = canvas;
     }
 
-    if (onProgress) onProgress('Loading OCR engine…');
+    if (onProgress) onProgress('Loading fallback OCR engine…');
     const tessMod = await import('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js');
     const createWorker = tessMod.createWorker || (tessMod.default && tessMod.default.createWorker);
     if (!createWorker) throw new Error('OCR worker unavailable.');
@@ -1425,6 +1473,25 @@
       statusEl.textContent = isImage ? `Running OCR on ${file.name}…` : `Uploading & extracting ${file.name}…`;
 
       try {
+        if (isImage || file.type === 'application/pdf' || lowerName.endsWith('.pdf')) {
+          try {
+            const ocriaRes = await runOcriaNanoWasm(file, (msg) => { statusEl.textContent = msg; });
+            if (ocriaRes && ocriaRes.text && ocriaRes.text.length >= 8) {
+              document.getElementById('ocr-raw-text').value = ocriaRes.text;
+              const parsed = await api('/api/bills/parse-ocr', {
+                method: 'POST',
+                body: JSON.stringify({ raw_text: ocriaRes.text }),
+              });
+              populateBillForm(parsed, ocriaRes.engine);
+              statusEl.textContent = `${ocriaRes.engine}: extracted ${file.name} · GL ${parsed.expense_account_code}`;
+              toast(`OCRia-nano-1.5 extracted ${file.name}`, 'ok');
+              return;
+            }
+          } catch {
+            // Fall through to image Tesseract or server pypdf
+          }
+        }
+
         if (isImage) {
           const ocrRes = await runBrowserOcr(file, (msg) => { statusEl.textContent = msg; });
           if (!ocrRes || !ocrRes.text || ocrRes.text.length < 8) {
