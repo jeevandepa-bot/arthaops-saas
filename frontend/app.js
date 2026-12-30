@@ -939,9 +939,41 @@
   }
 
   let _ocriaNanoParserPromise = null;
+  let _ocrCacheInstalled = false;
+
+  function installOcrModelCache() {
+    if (_ocrCacheInstalled || typeof window === 'undefined' || !('caches' in window)) return;
+    _ocrCacheInstalled = true;
+    const origFetch = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : (input && input.url) || '';
+      const isModelAsset =
+        (!init || !init.method || init.method.toUpperCase() === 'GET') &&
+        (url.includes('huggingface.co') ||
+          url.includes('liteparse-wasm') ||
+          url.includes('tesseract') ||
+          url.endsWith('.onnx') ||
+          url.endsWith('.wasm') ||
+          url.endsWith('.traineddata.gz'));
+      if (!isModelAsset) return origFetch(input, init);
+      try {
+        const cache = await caches.open('arthaops-ocr-models-v1');
+        const hit = await cache.match(url);
+        if (hit) return hit.clone();
+        const res = await origFetch(input, init);
+        if (res && res.ok && res.type !== 'opaque') {
+          cache.put(url, res.clone()).catch(() => {});
+        }
+        return res;
+      } catch {
+        return origFetch(input, init);
+      }
+    };
+  }
 
   async function getOcriaNanoParser(onProgress) {
     if (_ocriaNanoParserPromise) return _ocriaNanoParserPromise;
+    installOcrModelCache();
     _ocriaNanoParserPromise = (async () => {
       if (onProgress) onProgress('Loading OCRia-nano-1.5 WASM engine…');
       let mod = null;
@@ -1514,26 +1546,8 @@
       statusEl.textContent = isImage ? `Running OCR on ${file.name}…` : `Uploading & extracting ${file.name}…`;
 
       try {
-        if (isImage || file.type === 'application/pdf' || lowerName.endsWith('.pdf')) {
-          try {
-            const ocriaRes = await runOcriaNanoWasm(file, (msg) => { statusEl.textContent = msg; });
-            if (ocriaRes && ocriaRes.text && ocriaRes.text.length >= 8) {
-              document.getElementById('ocr-raw-text').value = ocriaRes.text;
-              const parsed = await api('/api/bills/parse-ocr', {
-                method: 'POST',
-                body: JSON.stringify({ raw_text: ocriaRes.text }),
-              });
-              populateBillForm(parsed, ocriaRes.engine);
-              statusEl.textContent = `${ocriaRes.engine}: extracted ${file.name} · GL ${parsed.expense_account_code}`;
-              toast(`OCRia-nano-1.5 extracted ${file.name}`, 'ok');
-              return;
-            }
-          } catch (ocriaErr) {
-            statusEl.textContent = `OCRia-nano skipped (${ocriaErr && ocriaErr.message ? ocriaErr.message : 'unavailable'}), using fallback OCR…`;
-          }
-        }
-
         if (isImage) {
+          installOcrModelCache();
           const ocrRes = await runBrowserOcr(file, (msg) => { statusEl.textContent = msg; });
           if (!ocrRes || !ocrRes.text || ocrRes.text.length < 8) {
             statusEl.textContent = `Could not read text from ${file.name}. Try a clearer image or paste text below.`;
@@ -1551,7 +1565,7 @@
           return;
         }
 
-        // Digital PDF, TXT, or CSV: extract via server pypdf first
+        // Digital PDF, TXT, or CSV: extract via server pypdf first (zero model download)
         const fd = new FormData();
         fd.append('file', file);
         const parsed = await api(`/api/bills/upload-file?tenant_id=${encodeURIComponent(state.tenantId)}`, {
@@ -1563,8 +1577,9 @@
           document.getElementById('ocr-raw-text').value = parsed.extracted_text;
         }
 
-        // If server returned ocr_needed (e.g. scanned image-only PDF), run browser OCR on page 1
+        // Only if PDF is scanned (ocr_needed: true), run cached OCRia-nano / Tesseract
         if (parsed.ocr_needed && (file.type === 'application/pdf' || lowerName.endsWith('.pdf'))) {
+          installOcrModelCache();
           statusEl.textContent = `Scanned PDF detected — running OCR on ${file.name}…`;
           const ocrRes = await runBrowserOcr(file, (msg) => { statusEl.textContent = msg; });
           if (ocrRes && ocrRes.text && ocrRes.text.length >= 8) {
