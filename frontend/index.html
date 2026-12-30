@@ -658,8 +658,9 @@
             <input id="b-due-date" name="due_date" type="date">
           </div>
           <div class="field">
-            <label for="b-hsn">HSN / SAC</label>
-            <input id="b-hsn" name="hsn_sac" type="text" inputmode="numeric" value="998314" class="mono">
+            <label for="b-hsn">HSN / SAC <span id="b-service-hint" class="hint"></span></label>
+            <input id="b-hsn" name="hsn_sac" type="text" list="hsn-datalist" inputmode="numeric" value="998314" class="mono">
+            <datalist id="hsn-datalist"></datalist>
           </div>
           <div class="field">
             <label for="b-taxable">Taxable Amount (₹) <span aria-hidden="true">*</span></label>

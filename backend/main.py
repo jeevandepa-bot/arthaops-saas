@@ -43,6 +43,7 @@ from .exports import (
 )
 from .rules import (
     EXPENSE_ACCOUNTS,
+    HSN_SAC_DIRECTORY,
     STATE_CODES,
     TDS_RULES,
     UPI_VPA_REGEX,
@@ -53,6 +54,7 @@ from .rules import (
     compute_msme_due_date,
     compute_tds,
     extract_text_from_upload,
+    lookup_hsn_sac,
     match_bank_transaction,
     parse_bill_text_ocr,
     validate_gstin,
@@ -698,6 +700,7 @@ def get_meta():
         "states": STATE_CODES,
         "tds_rules": TDS_RULES,
         "expense_accounts": EXPENSE_ACCOUNTS,
+        "hsn_sac_directory": HSN_SAC_DIRECTORY,
         "integrations": [
             {
                 "provider_key": p["provider_key"],
@@ -707,6 +710,14 @@ def get_meta():
             for p in INTEGRATION_CATALOG
         ],
     }
+
+
+@app.get("/api/hsn-sac/lookup")
+def hsn_sac_lookup(code: str = Query(..., min_length=2)):
+    info = lookup_hsn_sac(code)
+    if not info:
+        return {"found": False, "code": code, "type": "Service", "service_name": "General Service", "gst_rate": 18.0, "tds_section": "NONE", "expense_account_code": "5010"}
+    return {"found": True, **info}
 
 
 @app.get("/api/tenants")

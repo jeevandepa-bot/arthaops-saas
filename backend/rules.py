@@ -462,12 +462,107 @@ def categorize_expense(description: str = "", hsn_sac: str = "", vendor_name: st
 
     if sac.startswith("9972") or any(w in text for w in ["rent", "lease", "coworking", "wework", "workspace", "office space"]):
         return {"account_code": "5030", "account_name": EXPENSE_ACCOUNTS["5030"], "reason": "Matched Rent/Lease keywords or SAC 9972"}
-    if sac.startswith("9982") or any(w in text for w in ["legal", "audit", "gst", "chartered", "ca ", "retainer", "consult", "advisory", "tax"]):
+    if sac.startswith("9982") or re.search(r"\b(legal|audit|gst|chartered|ca|retainer|consult\w*|advisory|tax)\b", text):
         return {"account_code": "5020", "account_name": EXPENSE_ACCOUNTS["5020"], "reason": "Matched Professional/Legal keywords or SAC 9982"}
     if sac.startswith("99836") or any(w in text for w in ["market", "design", "contract", "agency", "campaign", "seo", "print", "logistics", "media"]):
         return {"account_code": "5040", "account_name": EXPENSE_ACCOUNTS["5040"], "reason": "Matched Marketing/Contractor keywords or SAC 99836"}
     if any(w in text for w in ["bank chg", "bank charge", "neft fee", "imps fee", "rtgs fee", "sms fee"]):
         return {"account_code": "5050", "account_name": EXPENSE_ACCOUNTS["5050"], "reason": "Matched Bank Charges keywords"}
+    return {"account_code": "5010", "account_name": EXPENSE_ACCOUNTS["5010"], "reason": "Defaulted to Cloud & Software / IT Services (SAC 99831x)"}
+
+
+HSN_SAC_DIRECTORY: List[Dict[str, Any]] = [
+    {"code": "998314", "type": "Service", "service_name": "IT Design, Cloud Hosting & Infrastructure", "gst_rate": 18.0, "tds_section": "194J_TECH", "expense_account_code": "5010"},
+    {"code": "998313", "type": "Service", "service_name": "IT Consulting, Software & Support", "gst_rate": 18.0, "tds_section": "194J_TECH", "expense_account_code": "5010"},
+    {"code": "998315", "type": "Service", "service_name": "SaaS & Hosting Subscriptions", "gst_rate": 18.0, "tds_section": "194J_TECH", "expense_account_code": "5010"},
+    {"code": "998211", "type": "Service", "service_name": "Legal Advisory & Representation", "gst_rate": 18.0, "tds_section": "194J_PROF", "expense_account_code": "5020"},
+    {"code": "998221", "type": "Service", "service_name": "Accounting, Auditing & Bookkeeping", "gst_rate": 18.0, "tds_section": "194J_PROF", "expense_account_code": "5020"},
+    {"code": "998222", "type": "Service", "service_name": "Tax Consultancy & GST/TDS Filing", "gst_rate": 18.0, "tds_section": "194J_PROF", "expense_account_code": "5020"},
+    {"code": "998311", "type": "Service", "service_name": "Management & Business Consulting", "gst_rate": 18.0, "tds_section": "194J_PROF", "expense_account_code": "5020"},
+    {"code": "998321", "type": "Service", "service_name": "Architectural & Engineering Advisory", "gst_rate": 18.0, "tds_section": "194J_PROF", "expense_account_code": "5020"},
+    {"code": "998111", "type": "Service", "service_name": "R&D, Technical Testing & Analysis", "gst_rate": 18.0, "tds_section": "194J_TECH", "expense_account_code": "5020"},
+    {"code": "997212", "type": "Service", "service_name": "Commercial Office Rent & Co-working Lease", "gst_rate": 18.0, "tds_section": "194I", "expense_account_code": "5030"},
+    {"code": "997319", "type": "Service", "service_name": "Plant, Machinery & Equipment Leasing", "gst_rate": 18.0, "tds_section": "194I_PLANT", "expense_account_code": "5030"},
+    {"code": "998361", "type": "Service", "service_name": "Advertising, Digital Marketing & Agency", "gst_rate": 18.0, "tds_section": "194C", "expense_account_code": "5040"},
+    {"code": "998386", "type": "Service", "service_name": "Creative Design, Media & Video Production", "gst_rate": 18.0, "tds_section": "194C", "expense_account_code": "5040"},
+    {"code": "998519", "type": "Service", "service_name": "Manpower, Security & Facility Services", "gst_rate": 18.0, "tds_section": "194C", "expense_account_code": "5040"},
+    {"code": "998714", "type": "Service", "service_name": "Maintenance, Repair & AMC Contracts", "gst_rate": 18.0, "tds_section": "194C", "expense_account_code": "5040"},
+    {"code": "998912", "type": "Service", "service_name": "Printing, Publishing & Packaging", "gst_rate": 18.0, "tds_section": "194C", "expense_account_code": "5040"},
+    {"code": "996511", "type": "Service", "service_name": "Road Freight, Logistics & Courier", "gst_rate": 12.0, "tds_section": "194C", "expense_account_code": "5040"},
+    {"code": "995411", "type": "Service", "service_name": "Works Contract & Civil Construction", "gst_rate": 18.0, "tds_section": "194C", "expense_account_code": "5040"},
+    {"code": "996111", "type": "Service", "service_name": "Brokerage & Sales Commission Services", "gst_rate": 18.0, "tds_section": "194H", "expense_account_code": "5040"},
+    {"code": "996311", "type": "Service", "service_name": "Hospitality, Accommodation & Catering", "gst_rate": 12.0, "tds_section": "194C", "expense_account_code": "5040"},
+    {"code": "998422", "type": "Service", "service_name": "Telecom, Broadband & Leased Line", "gst_rate": 18.0, "tds_section": "NONE", "expense_account_code": "5010"},
+    {"code": "997158", "type": "Service", "service_name": "Banking, Payment Gateway & Forex Fees", "gst_rate": 18.0, "tds_section": "NONE", "expense_account_code": "5050"},
+    {"code": "847130", "type": "Goods", "service_name": "Laptops, Servers & IT Hardware", "gst_rate": 18.0, "tds_section": "194Q", "expense_account_code": "5010"},
+    {"code": "851762", "type": "Goods", "service_name": "Networking Routers, Switches & Telecom Gear", "gst_rate": 18.0, "tds_section": "194Q", "expense_account_code": "5010"},
+    {"code": "850440", "type": "Goods", "service_name": "Power Inverters, UPS & Solar Converters", "gst_rate": 18.0, "tds_section": "194Q", "expense_account_code": "5010"},
+    {"code": "854143", "type": "Goods", "service_name": "Solar Panels, PV Modules & Energy Equipment", "gst_rate": 12.0, "tds_section": "194Q", "expense_account_code": "5040"},
+    {"code": "940330", "type": "Goods", "service_name": "Office Furniture & Workstations", "gst_rate": 18.0, "tds_section": "194Q", "expense_account_code": "5030"},
+    {"code": "482010", "type": "Goods", "service_name": "Office Stationery & Paper Supplies", "gst_rate": 12.0, "tds_section": "194Q", "expense_account_code": "5040"},
+    {"code": "271019", "type": "Goods", "service_name": "Diesel, Lubricants & Fuel Supplies", "gst_rate": 18.0, "tds_section": "NONE", "expense_account_code": "5040"},
+]
+
+_HSN_PREFIX_DEFAULTS: List[Tuple[str, Dict[str, Any]]] = [
+    ("9972", {"type": "Service", "service_name": "Real Estate / Rental Service", "gst_rate": 18.0, "tds_section": "194I", "expense_account_code": "5030"}),
+    ("9973", {"type": "Service", "service_name": "Leasing / Equipment Rental", "gst_rate": 18.0, "tds_section": "194I_PLANT", "expense_account_code": "5030"}),
+    ("9982", {"type": "Service", "service_name": "Legal / Accounting / Tax Service", "gst_rate": 18.0, "tds_section": "194J_PROF", "expense_account_code": "5020"}),
+    ("99831", {"type": "Service", "service_name": "IT / Software / Cloud Service", "gst_rate": 18.0, "tds_section": "194J_TECH", "expense_account_code": "5010"}),
+    ("99836", {"type": "Service", "service_name": "Advertising / Marketing Service", "gst_rate": 18.0, "tds_section": "194C", "expense_account_code": "5040"}),
+    ("9983", {"type": "Service", "service_name": "Professional / Technical Service", "gst_rate": 18.0, "tds_section": "194J_PROF", "expense_account_code": "5020"}),
+    ("9981", {"type": "Service", "service_name": "R&D / Engineering Technical Service", "gst_rate": 18.0, "tds_section": "194J_TECH", "expense_account_code": "5020"}),
+    ("9961", {"type": "Service", "service_name": "Commission / Brokerage Service", "gst_rate": 18.0, "tds_section": "194H", "expense_account_code": "5040"}),
+    ("9962", {"type": "Service", "service_name": "Commission / Trade Agency Service", "gst_rate": 18.0, "tds_section": "194H", "expense_account_code": "5040"}),
+    ("9965", {"type": "Service", "service_name": "Freight & Logistics Service", "gst_rate": 12.0, "tds_section": "194C", "expense_account_code": "5040"}),
+    ("9954", {"type": "Service", "service_name": "Construction / Works Contract", "gst_rate": 18.0, "tds_section": "194C", "expense_account_code": "5040"}),
+    ("9985", {"type": "Service", "service_name": "Support / Manpower / Security Service", "gst_rate": 18.0, "tds_section": "194C", "expense_account_code": "5040"}),
+    ("9987", {"type": "Service", "service_name": "Maintenance & Repair Service", "gst_rate": 18.0, "tds_section": "194C", "expense_account_code": "5040"}),
+    ("9988", {"type": "Service", "service_name": "Manufacturing / Job Work Service", "gst_rate": 18.0, "tds_section": "194C", "expense_account_code": "5040"}),
+    ("9989", {"type": "Service", "service_name": "Printing & Packaging Service", "gst_rate": 18.0, "tds_section": "194C", "expense_account_code": "5040"}),
+    ("9984", {"type": "Service", "service_name": "Telecom & Connectivity Service", "gst_rate": 18.0, "tds_section": "NONE", "expense_account_code": "5010"}),
+    ("9971", {"type": "Service", "service_name": "Banking & Financial Service", "gst_rate": 18.0, "tds_section": "NONE", "expense_account_code": "5050"}),
+]
+
+
+def lookup_hsn_sac(code: str) -> Optional[Dict[str, Any]]:
+    digits = re.sub(r"\D", "", code or "")
+    if not digits:
+        return None
+    for entry in HSN_SAC_DIRECTORY:
+        if entry["code"] == digits:
+            return entry
+    for prefix, meta in _HSN_PREFIX_DEFAULTS:
+        if digits.startswith(prefix):
+            return {"code": digits, **meta}
+    if len(digits) >= 4 and not digits.startswith("99"):
+        return {
+            "code": digits,
+            "type": "Goods",
+            "service_name": f"Goods Supply (HSN {digits})",
+            "gst_rate": 18.0,
+            "tds_section": "194Q",
+            "expense_account_code": "5040",
+        }
+    return None
+
+
+def categorize_expense(description: str = "", hsn_sac: str = "", vendor_name: str = "") -> Dict[str, str]:
+    """Deterministic Indian CoA expense categorization from HSN/SAC directory, description, and vendor."""
+    hsn_info = lookup_hsn_sac(hsn_sac)
+    text = f"{description or ''} {vendor_name or ''}".lower()
+    sac = re.sub(r"\D", "", hsn_sac or "")
+
+    if sac.startswith("9972") or any(w in text for w in ["rent", "lease", "coworking", "wework", "workspace", "office space"]):
+        return {"account_code": "5030", "account_name": EXPENSE_ACCOUNTS["5030"], "reason": "Matched Rent/Lease keywords or SAC 9972"}
+    if sac.startswith("9982") or any(w in text for w in ["legal", "audit", "gst", "chartered", "ca ", "retainer", "consult", "advisory", "tax"]):
+        return {"account_code": "5020", "account_name": EXPENSE_ACCOUNTS["5020"], "reason": "Matched Professional/Legal keywords or SAC 9982"}
+    if sac.startswith("99836") or any(w in text for w in ["market", "design", "contract", "agency", "campaign", "seo", "print", "logistics", "media", "solar", "power"]):
+        return {"account_code": "5040", "account_name": EXPENSE_ACCOUNTS["5040"], "reason": "Matched Marketing/Contractor/Operations keywords"}
+    if any(w in text for w in ["bank chg", "bank charge", "neft fee", "imps fee", "rtgs fee", "sms fee"]):
+        return {"account_code": "5050", "account_name": EXPENSE_ACCOUNTS["5050"], "reason": "Matched Bank Charges keywords"}
+    if hsn_info and hsn_info.get("expense_account_code") in EXPENSE_ACCOUNTS:
+        code = hsn_info["expense_account_code"]
+        return {"account_code": code, "account_name": EXPENSE_ACCOUNTS[code], "reason": f"Matched HSN/SAC {hsn_info['code']} ({hsn_info['service_name']})"}
     return {"account_code": "5010", "account_name": EXPENSE_ACCOUNTS["5010"], "reason": "Defaulted to Cloud & Software / IT Services (SAC 99831x)"}
 
 
@@ -477,18 +572,28 @@ def _parse_indian_date(raw: str) -> Optional[str]:
         return None
     if re.match(r"^\d{4}-\d{2}-\d{2}$", s):
         return s
-    m = re.match(r"^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$", s)
+    m = re.match(r"^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$", s)
     if m:
         d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if y < 100:
+            y += 2000
         if 1 <= mo <= 12 and 1 <= d <= 31:
             return f"{y:04d}-{mo:02d}-{d:02d}"
     months = {
-        "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
-        "jul": 7, "aug": 8, "sep": 9, "sept": 9, "oct": 10, "nov": 11, "dec": 12,
+        "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
+        "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7,
+        "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
+        "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
     }
-    m2 = re.match(r"^(\d{1,2})\s+([A-Za-z]{3,9})[,\s-]+(\d{4})$", s)
+    m2 = re.match(r"^(\d{1,2})[\s-]+([A-Za-z]{3,9})[,\s-]+(\d{2,4})$", s)
     if m2 and m2.group(2).lower() in months:
         d, mo, y = int(m2.group(1)), months[m2.group(2).lower()], int(m2.group(3))
+        if y < 100:
+            y += 2000
+        return f"{y:04d}-{mo:02d}-{d:02d}"
+    m3 = re.match(r"^([A-Za-z]{3,9})\s+(\d{1,2})[,\s-]+(\d{4})$", s)
+    if m3 and m3.group(1).lower() in months:
+        mo, d, y = months[m3.group(1).lower()], int(m3.group(2)), int(m3.group(3))
         return f"{y:04d}-{mo:02d}-{d:02d}"
     return None
 
@@ -496,16 +601,179 @@ def _parse_indian_date(raw: str) -> Optional[str]:
 def _is_readable_text(text: str) -> bool:
     if not text or len(text.strip()) < 8:
         return False
-    # Reject Latin-1 binary stream garbage (high ratio of non-ASCII control/extended chars)
     sample = text[:1000]
     good = sum(1 for ch in sample if ch.isascii() and (ch.isalnum() or ch in " \n\r\t.,:/@-#%&()₹*+"))
     return (good / max(1, len(sample))) >= 0.65
 
 
+def _extract_gstin_multi(text: str) -> Optional[str]:
+    """Extracts supplier GSTIN using multiple passes, preferring labeled/top GSTIN over Buyer/Ship-To GSTIN."""
+    upper = text.upper()
+    # Pass 1: Look near supplier/seller GSTIN labels (ignoring Customer/Bill-To/Buyer labels)
+    for m in re.finditer(
+        r"(?:SUPPLIER\s*GSTIN|SELLER\s*GSTIN|OUR\s*GSTIN|GSTIN\s*(?:/UIN)?|GST\s*NO\.?)[:\s-]*([0-9]{2}[A-Z0-9\s]{13,17})",
+        upper,
+    ):
+        ctx = upper[max(0, m.start() - 60):m.start()]
+        if any(tag in ctx for tag in ["BILL TO", "SHIP TO", "BUYER", "CUSTOMER", "RECIPIENT"]):
+            continue
+        cleaned = re.sub(r"[^A-Z0-9]", "", m.group(1))[:15]
+        ok, _ = validate_gstin(cleaned)
+        if ok:
+            return cleaned
+
+    # Pass 2: All 15-char GSTIN matches, skipping any immediately preceded by Buyer/Bill-To/Ship-To
+    for m in re.finditer(r"\b([0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z])\b", upper):
+        ctx = upper[max(0, m.start() - 60):m.start()]
+        if any(tag in ctx for tag in ["BILL TO", "SHIP TO", "BUYER", "CUSTOMER", "RECIPIENT"]):
+            continue
+        ok, _ = validate_gstin(m.group(1))
+        if ok:
+            return m.group(1)
+
+    # Pass 3: Any valid GSTIN anywhere
+    for m in re.finditer(r"\b([0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z])\b", upper):
+        ok, _ = validate_gstin(m.group(1))
+        if ok:
+            return m.group(1)
+    return None
+
+
+def _extract_invoice_no_multi(text: str) -> Optional[str]:
+    patterns = [
+        r"(?:TAX\s*INVOICE\s*(?:NO\.?|NUMBER|#)|INVOICE\s*(?:NO\.?|NUMBER|#)|INV\s*(?:NO\.?|#))[:\s#-]*([A-Z0-9][A-Z0-9/._-]{2,28})",
+        r"(?:BILL\s*(?:NO\.?|NUMBER|#)|DOCUMENT\s*(?:NO\.?|#)|VOUCHER\s*(?:NO\.?|#)|REF(?:ERENCE)?\s*(?:NO\.?|#))[:\s#-]*([A-Z0-9][A-Z0-9/._-]{2,28})",
+    ]
+    bad_tokens = {"DATE", "DATED", "GSTIN", "PAN", "HSN", "SAC", "PAGE", "TOTAL", "INDIA", "TAX"}
+    for pat in patterns:
+        for m in re.finditer(pat, text, re.I):
+            val = m.group(1).strip().strip(".,;:")
+            if val.upper() not in bad_tokens and any(c.isdigit() for c in val):
+                return val
+    return None
+
+
+def _extract_dates_multi(text: str) -> Tuple[str, str]:
+    date_pat = r"(\d{4}-\d{2}-\d{2}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{1,2}[\s-]+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*[,\s-]+\d{2,4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\s+\d{1,2}[,\s-]+\d{4})"
+    inv_m = re.search(r"(?:INVOICE\s*DATE|BILL\s*DATE|DATED|DATE\s*OF\s*ISSUE|DATE)[:\s-]*" + date_pat, text, re.I)
+    due_m = re.search(r"(?:DUE\s*DATE|PAYMENT\s*DUE|PAY\s*BY|LAST\s*DATE)[:\s-]*" + date_pat, text, re.I)
+
+    inv_date = _parse_indian_date(inv_m.group(1)) if inv_m else None
+    due_date = _parse_indian_date(due_m.group(1)) if due_m else None
+
+    if not inv_date:
+        all_raw = re.findall(date_pat, text, re.I)
+        parsed = [d for d in (_parse_indian_date(x) for x in all_raw) if d]
+        inv_date = parsed[0] if parsed else date.today().isoformat()
+        if not due_date and len(parsed) > 1 and parsed[1] >= inv_date:
+            due_date = parsed[1]
+
+    if not due_date:
+        terms_m = re.search(r"(?:NET|CREDIT\s*PERIOD|PAYMENT\s*TERMS)[:\s-]*(\d{1,3})\s*DAYS?", text, re.I)
+        days = int(terms_m.group(1)) if terms_m else 30
+        due_date = (date.fromisoformat(inv_date) + timedelta(days=days)).isoformat()
+    return inv_date, due_date
+
+
+def _extract_vendor_multi(text: str, gstin: Optional[str]) -> Optional[str]:
+    # 1. Explicit label (never match "Supplier GSTIN:" / "Vendor PAN:")
+    m = re.search(
+        r"(?:VENDOR|FROM|SUPPLIER|BILLED\s*BY|ISSUED\s*BY|SOLD\s*BY|M/S)(?!\s*(?:GSTIN|GST|PAN|CODE|ID|NO))\s*[:\s-]+([^\n,]+)",
+        text,
+        re.I,
+    )
+    if m:
+        cand = m.group(1).strip()
+        if not re.search(r"authorized\s+signatory|tax\s+invoice|bill\s+to|\bgstin\b", cand, re.I):
+            return cand
+
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    # 2. Line immediately above supplier GSTIN
+    if gstin:
+        for idx, ln in enumerate(lines):
+            if gstin in ln.upper() and idx > 0:
+                prev = lines[idx - 1]
+                if len(prev) >= 3 and not re.search(r"^(gstin|pan|address|phone|email|tax invoice|bill to)", prev, re.I):
+                    return prev[:100]
+
+    # 3. Company suffix heuristic in top 15 lines (skipping Bill To / Buyer lines)
+    for ln in lines[:15]:
+        if re.search(r"^(bill\s*to|ship\s*to|buyer|customer|tax\s*invoice)", ln, re.I):
+            continue
+        if re.search(r"\b(Pvt\.?\s*Ltd\.?|Private\s+Limited|LLP|Limited|Associates|Technologies|Solutions|Consultants|Services|Agency|Industries|Enterprises|Power|Energy|Infra)\b", ln, re.I):
+            return ln[:100]
+    return None
+
+
+def _extract_hsn_multi(text: str) -> str:
+    m = re.search(r"(?:HSN(?:/SAC)?|SAC)(?:\s*CODE)?[:\s#-]*(\d{4,8})", text, re.I)
+    if m:
+        return m.group(1)
+    # Look for standalone 6-digit SAC (99xxxx) in line-item rows
+    m2 = re.search(r"\b(99\d{4})\b", text)
+    if m2:
+        return m2.group(1)
+    return "998314"
+
+
+def _snap_gst_rate(raw_rate: float) -> float:
+    slabs = [0.0, 5.0, 12.0, 18.0, 28.0]
+    return min(slabs, key=lambda s: abs(s - raw_rate))
+
+
+def _extract_amounts_and_gst(text: str, hsn_info: Optional[Dict[str, Any]]) -> Tuple[float, float]:
+    rate_match = re.search(r"(?:IGST|GST|TAX)\s*@?\s*(0|5|12|18|28)\s*%", text, re.I)
+    cgst_rate_match = re.search(r"(?:CGST|SGST)\s*@?\s*(2\.5|6|9|14)\s*%", text, re.I)
+    explicit_rate = None
+    if rate_match:
+        explicit_rate = float(rate_match.group(1))
+    elif cgst_rate_match:
+        explicit_rate = float(cgst_rate_match.group(1)) * 2.0
+
+    taxable_m = re.search(
+        r"(?:TAXABLE\s*(?:VALUE|AMOUNT)?|SUB\s*TOTAL|SUBTOTAL|BASE\s*AMOUNT|ASSESSABLE\s*VALUE|NET\s*VALUE)[:\s₹Rs.INR]*([0-9,]+(?:\.\d{1,2})?)",
+        text,
+        re.I,
+    )
+    total_m = re.search(
+        r"(?:GRAND\s*TOTAL|TOTAL\s*(?:AMOUNT|PAYABLE|INVOICE\s*VALUE)|AMOUNT\s*PAYABLE|NET\s*PAYABLE|INVOICE\s*TOTAL|TOTAL)[:\s₹Rs.INR]*([0-9,]+(?:\.\d{1,2})?)",
+        text,
+        re.I,
+    )
+    cgst_amt_m = re.search(r"\bCGST(?:\s*@?\s*\d+(?:\.\d+)?%)?[:\s₹Rs.INR-]+([0-9,]+(?:\.\d{1,2})?)(?!\s*%)", text, re.I)
+    sgst_amt_m = re.search(r"\bSGST(?:\s*@?\s*\d+(?:\.\d+)?%)?[:\s₹Rs.INR-]+([0-9,]+(?:\.\d{1,2})?)(?!\s*%)", text, re.I)
+    igst_amt_m = re.search(r"\bIGST(?:\s*@?\s*\d+(?:\.\d+)?%)?[:\s₹Rs.INR-]+([0-9,]+(?:\.\d{1,2})?)(?!\s*%)", text, re.I)
+
+    tax_amt = 0.0
+    if igst_amt_m:
+        tax_amt = float(igst_amt_m.group(1).replace(",", ""))
+    elif cgst_amt_m and sgst_amt_m:
+        tax_amt = float(cgst_amt_m.group(1).replace(",", "")) + float(sgst_amt_m.group(1).replace(",", ""))
+
+    taxable = float(taxable_m.group(1).replace(",", "")) if taxable_m else None
+    gross = float(total_m.group(1).replace(",", "")) if total_m else None
+
+    if taxable is None and gross is not None and tax_amt > 0 and gross > tax_amt:
+        taxable = round(gross - tax_amt, 2)
+
+    if explicit_rate is None:
+        if taxable and tax_amt > 0:
+            explicit_rate = _snap_gst_rate((tax_amt / taxable) * 100.0)
+        elif hsn_info:
+            explicit_rate = float(hsn_info["gst_rate"])
+        else:
+            explicit_rate = 18.0
+
+    if taxable is None and gross is not None:
+        taxable = round(gross / (1.0 + (explicit_rate / 100.0)), 2) if explicit_rate > 0 else gross
+
+    return (taxable if taxable and taxable > 0 else 45000.0), explicit_rate
+
+
 def parse_bill_text_ocr(raw_text: str) -> Dict[str, Any]:
     """
-    Deterministic Indian invoice OCR/text parser.
-    Handles digital PDF text, Tesseract/OCRia-nano output, and forwarded emails.
+    Multi-strategy Indian invoice OCR/text parser with broad HSN/SAC directory mapping.
+    Handles digital PDF text, OCRia-nano / Tesseract output, and forwarded emails.
     """
     text = (raw_text or "").strip()
     if not _is_readable_text(text):
@@ -518,6 +786,8 @@ def parse_bill_text_ocr(raw_text: str) -> Dict[str, Any]:
             "invoice_date": date.today().isoformat(),
             "due_date": (date.today() + timedelta(days=30)).isoformat(),
             "hsn_sac": "998314",
+            "service_type": "Service",
+            "service_name": "IT Design, Cloud Hosting & Infrastructure",
             "description": "",
             "taxable_amount": 0.0,
             "gst_rate": 18.0,
@@ -528,99 +798,45 @@ def parse_bill_text_ocr(raw_text: str) -> Dict[str, Any]:
             "ocr_confidence": 0.0,
         }
 
-    gstin_match = re.search(r"\b([0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z])\b", text.upper())
-    inv_match = re.search(
-        r"(?:TAX\s*INVOICE\s*NO\.?|INVOICE\s*(?:NO\.?|NUMBER|#)|INV\s*(?:NO\.?|#)|BILL\s*(?:NO\.?|#))[:\s#-]*([A-Z0-9][A-Z0-9/_-]{2,26})",
-        text,
-        re.I,
-    )
-    hsn_match = re.search(r"(?:HSN(?:/SAC)?|SAC)[:\s-]*(\d{4,8})", text, re.I)
-
-    # Extract dates in YYYY-MM-DD, DD/MM/YYYY, DD-MM-YYYY, or DD Mon YYYY
-    raw_dates = re.findall(
-        r"\b(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{4}|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*[,\s-]+\d{4})\b",
-        text,
-        re.I,
-    )
-    parsed_dates = [d for d in (_parse_indian_date(x) for x in raw_dates) if d]
-    due_match = re.search(
-        r"(?:DUE\s*DATE|PAYMENT\s*DUE|PAY\s*BY)[:\s-]*(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{4}|\d{1,2}\s+[A-Za-z]{3,9}[,\s-]+\d{4})",
-        text,
-        re.I,
-    )
-    parsed_due = _parse_indian_date(due_match.group(1)) if due_match else None
-
-    # GST rate: handle GST @ 18%, IGST 18%, or CGST 9% (double it)
-    rate_match = re.search(r"(?:IGST|GST|TAX)\s*@?\s*(0|5|12|18|28)\s*%", text, re.I)
-    cgst_rate_match = re.search(r"(?:CGST|SGST)\s*@?\s*(2\.5|6|9|14)\s*%", text, re.I)
-    if rate_match:
-        extracted_rate = float(rate_match.group(1))
-    elif cgst_rate_match:
-        extracted_rate = float(cgst_rate_match.group(1)) * 2.0
-    else:
-        extracted_rate = 18.0
-
-    # Amount: prefer Taxable / Subtotal / Base; fallback to Grand Total / Total back-calculation
-    taxable_match = re.search(
-        r"(?:TAXABLE\s*(?:VALUE|AMOUNT)?|SUB\s*TOTAL|SUBTOTAL|BASE\s*AMOUNT|NET\s*VALUE)[:\s₹Rs.INR]*([0-9,]+(?:\.\d{1,2})?)",
-        text,
-        re.I,
-    )
-    total_match = re.search(
-        r"(?:GRAND\s*TOTAL|TOTAL\s*(?:AMOUNT|PAYABLE|INVOICE\s*VALUE)|AMOUNT\s*PAYABLE|NET\s*PAYABLE|TOTAL)[:\s₹Rs.INR]*([0-9,]+(?:\.\d{1,2})?)",
-        text,
-        re.I,
-    )
-    if taxable_match:
-        extracted_taxable = float(taxable_match.group(1).replace(",", ""))
-    elif total_match:
-        gross = float(total_match.group(1).replace(",", ""))
-        extracted_taxable = round(gross / (1.0 + (extracted_rate / 100.0)), 2) if extracted_rate > 0 else gross
-    else:
-        extracted_taxable = 45000.0
-
-    vendor_match = re.search(r"(?:VENDOR|FROM|SUPPLIER|BILLED\s*BY|ISSUED\s*BY|M/S)[:\s-]+([^\n,]+)", text, re.I)
-    if not vendor_match:
-        # Look for an Indian company name line near the top of the invoice
-        for line in text.splitlines()[:12]:
-            clean_line = line.strip()
-            if re.search(r"\b(Pvt\.?\s*Ltd\.?|Private\s+Limited|LLP|Limited|Associates|Technologies|Solutions|Consultants|Services|Agency)\b", clean_line, re.I):
-                vendor_match = re.match(r"^(.*)$", clean_line)
-                break
+    extracted_gstin = _extract_gstin_multi(text)
+    extracted_inv = _extract_invoice_no_multi(text)
+    extracted_date, due_dt = _extract_dates_multi(text)
+    hsn = _extract_hsn_multi(text)
+    hsn_info = lookup_hsn_sac(hsn)
+    vname = _extract_vendor_multi(text, extracted_gstin) or "CloudScale Infra India Pvt Ltd"
+    extracted_taxable, extracted_rate = _extract_amounts_and_gst(text, hsn_info)
 
     desc_match = re.search(r"(?:DESC(?:RIPTION)?|SERVICE|FOR|PARTICULARS|ITEM)[:\s-]+([^\n]+)", text, re.I)
+    desc = desc_match.group(1).strip() if desc_match else (hsn_info["service_name"] if hsn_info else "Cloud infrastructure & managed services")
 
-    extracted_gstin = gstin_match.group(1) if gstin_match else "29AABCS1429B1ZQ"
-    extracted_inv = inv_match.group(1).strip() if inv_match else f"INV-{date.today().strftime('%m%d')}-01"
-    extracted_date = parsed_dates[0] if parsed_dates else date.today().isoformat()
-    due_dt = parsed_due or (parsed_dates[1] if len(parsed_dates) > 1 else (date.fromisoformat(extracted_date) + timedelta(days=30)).isoformat())
-
-    hits = sum(1 for m in [gstin_match, inv_match, hsn_match, taxable_match or total_match, vendor_match] if m)
-    confidence = round(0.72 + (hits * 0.055), 2)
-
-    tds_guess = "194J_TECH"
-    lower = text.lower()
+    # Determine TDS from HSN/SAC directory first, then keyword fallback
+    tds_guess = hsn_info["tds_section"] if hsn_info else "194J_TECH"
+    lower = f"{text} {desc} {vname}".lower()
     if any(w in lower for w in ["rent", "lease", "office space", "coworking"]):
         tds_guess = "194I"
     elif any(w in lower for w in ["legal", "audit", "consult", "ca ", "chartered"]):
         tds_guess = "194J_PROF"
-    elif any(w in lower for w in ["contract", "marketing", "logistics", "printing", "design"]):
+    elif any(w in lower for w in ["contract", "marketing", "logistics", "printing", "design", "solar", "power", "energy"]):
         tds_guess = "194C"
 
-    vname = vendor_match.group(1).strip() if vendor_match else "CloudScale Infra India Pvt Ltd"
-    hsn = hsn_match.group(1) if hsn_match else "998314"
-    desc = desc_match.group(1).strip() if desc_match else "Cloud infrastructure & managed services"
     cat = categorize_expense(desc, hsn, vname)
+    hits = sum(1 for m in [extracted_gstin, extracted_inv, hsn_info, vname != "CloudScale Infra India Pvt Ltd"] if m)
+    confidence = round(0.74 + (hits * 0.06), 2)
+
+    final_gstin = extracted_gstin or "29AABCS1429B1ZQ"
+    final_inv = extracted_inv or f"INV-{date.today().strftime('%m%d')}-01"
 
     return {
         "ocr_needed": False,
         "vendor_name": vname,
-        "vendor_gstin": extracted_gstin,
-        "vendor_state_code": extracted_gstin[:2] if len(extracted_gstin) >= 2 else "29",
-        "invoice_number": extracted_inv,
+        "vendor_gstin": final_gstin,
+        "vendor_state_code": final_gstin[:2] if len(final_gstin) >= 2 else "29",
+        "invoice_number": final_inv,
         "invoice_date": extracted_date,
         "due_date": due_dt,
         "hsn_sac": hsn,
+        "service_type": hsn_info["type"] if hsn_info else "Service",
+        "service_name": hsn_info["service_name"] if hsn_info else "General Business Service",
         "description": desc,
         "taxable_amount": extracted_taxable,
         "gst_rate": extracted_rate,

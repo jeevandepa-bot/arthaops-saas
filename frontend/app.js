@@ -1242,6 +1242,38 @@
     }
   }
 
+  function applyHsnDirectoryDefaults(code) {
+    const dir = state.cache.hsnDirectory || [];
+    const digits = String(code || '').replace(/\D/g, '');
+    const hintEl = document.getElementById('b-service-hint');
+    if (!digits) {
+      if (hintEl) hintEl.textContent = '';
+      return;
+    }
+    const exact = dir.find((x) => x.code === digits) || dir.find((x) => digits.startsWith(x.code.slice(0, 4)));
+    if (exact) {
+      if (hintEl) hintEl.textContent = `· ${exact.type}: ${exact.service_name}`;
+      document.getElementById('b-tds').value = exact.tds_section;
+      document.getElementById('b-gst-rate').value = String(exact.gst_rate);
+      document.getElementById('b-expense-account').value = exact.expense_account_code;
+    } else if (hintEl) {
+      hintEl.textContent = digits.startsWith('99') ? '· Service (SAC)' : '· Goods (HSN)';
+    }
+  }
+
+  async function loadHsnDirectory() {
+    try {
+      const meta = await api('/api/meta');
+      state.cache.hsnDirectory = meta.hsn_sac_directory || [];
+      const dl = document.getElementById('hsn-datalist');
+      if (dl) {
+        dl.innerHTML = state.cache.hsnDirectory
+          .map((h) => `<option value="${esc(h.code)}">${esc(h.type)} · ${esc(h.service_name)} (GST ${h.gst_rate}%, TDS ${h.tds_section})</option>`)
+          .join('');
+      }
+    } catch {}
+  }
+
   function populateBillForm(parsed, engineLabel = 'ArthaOps Server OCR') {
     if (!parsed) return;
     if (parsed.vendor_name) document.getElementById('b-vendor-name').value = parsed.vendor_name;
@@ -1255,6 +1287,10 @@
     if (parsed.tds_section) document.getElementById('b-tds').value = parsed.tds_section;
     if (parsed.expense_account_code) document.getElementById('b-expense-account').value = parsed.expense_account_code;
     if (parsed.description) document.getElementById('b-desc').value = parsed.description;
+    const hintEl = document.getElementById('b-service-hint');
+    if (hintEl && parsed.service_name) {
+      hintEl.textContent = `· ${parsed.service_type || 'Service'}: ${parsed.service_name}`;
+    }
     const badge = document.getElementById('ocr-engine-badge');
     if (badge) badge.textContent = `${engineLabel} · ${Math.round((parsed.ocr_confidence || 0.94) * 100)}%`;
   }
@@ -1269,6 +1305,11 @@
 
     await loadTenants();
     await loadOverview();
+    loadHsnDirectory();
+    document.getElementById('b-hsn').addEventListener('change', (e) => applyHsnDirectoryDefaults(e.target.value));
+    document.getElementById('b-hsn').addEventListener('input', (e) => {
+      if (String(e.target.value || '').replace(/\D/g, '').length >= 4) applyHsnDirectoryDefaults(e.target.value);
+    });
 
     // Navigation
     document.querySelectorAll('.nav-item').forEach((btn) => {
