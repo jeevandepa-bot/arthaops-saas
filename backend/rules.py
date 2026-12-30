@@ -675,6 +675,22 @@ def _extract_dates_multi(text: str) -> Tuple[str, str]:
     return inv_date, due_date
 
 
+def _looks_like_non_vendor_line(ln: str) -> bool:
+    if not ln or len(ln) < 3 or len(ln) > 90:
+        return True
+    if re.search(r"^(tax\s*invoice|invoice|bill\s*of\s*supply|proforma|original\s*for|duplicate|triplicate|bill\s*to|ship\s*to|buyer|customer|recipient|gstin|pan|cin|udyam|tan|address|phone|ph\.?|mob\.?|tel\.?|email|e-mail|website|date|dated|page\s*\d)", ln, re.I):
+        return True
+    if "@" in ln or re.search(r"https?://|www\.", ln, re.I):
+        return True
+    # Pin code or phone-heavy or address-heavy lines
+    if re.search(r"\b\d{6}\b", ln) or re.search(r"\b(?:road|street|st\.|lane|nagar|floor|plot|phase|sector|cross|main|opp\.|near|dist\.|taluk|pin)\b", ln, re.I):
+        return True
+    alpha = sum(1 for c in ln if c.isalpha())
+    if alpha < 3 or (alpha / len(ln)) < 0.45:
+        return True
+    return False
+
+
 def _extract_vendor_multi(text: str, gstin: Optional[str]) -> Optional[str]:
     # 1. Explicit label (never match "Supplier GSTIN:" / "Vendor PAN:")
     m = re.search(
@@ -685,23 +701,46 @@ def _extract_vendor_multi(text: str, gstin: Optional[str]) -> Optional[str]:
     if m:
         cand = m.group(1).strip()
         if not re.search(r"authorized\s+signatory|tax\s+invoice|bill\s+to|\bgstin\b", cand, re.I):
-            return cand
+            return cand[:100]
 
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    # 2. Line immediately above supplier GSTIN
+
+    # 2. Scan up to 5 lines above supplier GSTIN (handles address/phone between name and GSTIN)
     if gstin:
         for idx, ln in enumerate(lines):
-            if gstin in ln.upper() and idx > 0:
-                prev = lines[idx - 1]
-                if len(prev) >= 3 and not re.search(r"^(gstin|pan|address|phone|email|tax invoice|bill to)", prev, re.I):
-                    return prev[:100]
+            if gstin in ln.upper():
+                for back in range(1, min(6, idx + 1)):
+                    cand = lines[idx - back]
+                    if re.search(r"^(bill\s*to|ship\s*to|buyer|customer|tax\s*invoice)", cand, re.I):
+                        break
+                    if re.search(r"\b(Pvt\.?\s*Ltd\.?|Private\s+Limited|LLP|Limited|Associates|Technologies|Solutions|Consultants|Services|Agency|Industries|Enterprises|Power|Energy|N-?ergy|Solar|Traders|Electricals|Works|Corp)\b", cand, re.I):
+                        return cand[:100]
+                for back in range(1, min(6, idx + 1)):
+                    cand = lines[idx - back]
+                    if not _looks_like_non_vendor_line(cand):
+                        return cand[:100]
 
     # 3. Company suffix heuristic in top 15 lines (skipping Bill To / Buyer lines)
     for ln in lines[:15]:
         if re.search(r"^(bill\s*to|ship\s*to|buyer|customer|tax\s*invoice)", ln, re.I):
             continue
-        if re.search(r"\b(Pvt\.?\s*Ltd\.?|Private\s+Limited|LLP|Limited|Associates|Technologies|Solutions|Consultants|Services|Agency|Industries|Enterprises|Power|Energy|Infra)\b", ln, re.I):
+        if re.search(r"\b(Pvt\.?\s*Ltd\.?|Private\s+Limited|LLP|Limited|Associates|Technologies|Solutions|Consultants|Services|Agency|Industries|Enterprises|Power|Energy|N-?ergy|Solar|Traders|Electricals|Works|Corp)\b", ln, re.I):
             return ln[:100]
+
+    # 4. Top header business-title heuristic (first clean non-header, non-address line in top 6 lines)
+    for ln in lines[:6]:
+        if not _looks_like_non_vendor_line(ln):
+            return ln[:100]
+
+    # 5. "For <Company>" near signature block or email domain fallback
+    for_m = re.search(r"(?:^|\n)\s*For\s+([A-Za-z0-9][A-Za-z0-9 &.,'-]{2,60})", text, re.I)
+    if for_m and not re.search(r"recipient|office|use|authorized|payment|services", for_m.group(1), re.I):
+        return for_m.group(1).strip()[:100]
+
+    email_m = re.search(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+)\.[A-Za-z]{2,}", text)
+    if email_m and email_m.group(1).lower() not in ("gmail", "yahoo", "outlook", "hotmail", "rediffmail"):
+        return email_m.group(1).replace("-", " ").title()
+
     return None
 
 
