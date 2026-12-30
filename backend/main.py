@@ -1373,6 +1373,7 @@ async def upload_bill_file(
     parsed["source_type"] = "file_upload"
     parsed["file_size_bytes"] = len(content)
     parsed["extracted_chars"] = len(extracted_text)
+    parsed["extracted_text"] = extracted_text[:4000]
     parsed["rule_version"] = RULE_VERSION
     return parsed
 

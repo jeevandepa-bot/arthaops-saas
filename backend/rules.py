@@ -471,39 +471,127 @@ def categorize_expense(description: str = "", hsn_sac: str = "", vendor_name: st
     return {"account_code": "5010", "account_name": EXPENSE_ACCOUNTS["5010"], "reason": "Defaulted to Cloud & Software / IT Services (SAC 99831x)"}
 
 
+def _parse_indian_date(raw: str) -> Optional[str]:
+    s = (raw or "").strip()
+    if not s:
+        return None
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", s):
+        return s
+    m = re.match(r"^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$", s)
+    if m:
+        d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if 1 <= mo <= 12 and 1 <= d <= 31:
+            return f"{y:04d}-{mo:02d}-{d:02d}"
+    months = {
+        "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+        "jul": 7, "aug": 8, "sep": 9, "sept": 9, "oct": 10, "nov": 11, "dec": 12,
+    }
+    m2 = re.match(r"^(\d{1,2})\s+([A-Za-z]{3,9})[,\s-]+(\d{4})$", s)
+    if m2 and m2.group(2).lower() in months:
+        d, mo, y = int(m2.group(1)), months[m2.group(2).lower()], int(m2.group(3))
+        return f"{y:04d}-{mo:02d}-{d:02d}"
+    return None
+
+
 def parse_bill_text_ocr(raw_text: str) -> Dict[str, Any]:
     """
-    Lightweight deterministic OCR/text parser simulating bill extraction from forwarded emails, PDFs, or OCRia-nano output.
-    Returns structured draft fields, expense category suggestion, and confidence score.
+    Deterministic Indian invoice OCR/text parser.
+    Handles digital PDF text, Tesseract/OCRia-nano output, and forwarded emails.
     """
-    text = raw_text or ""
+    text = (raw_text or "").strip()
+    if len(text) < 8:
+        return {
+            "ocr_needed": True,
+            "vendor_name": "",
+            "vendor_gstin": "",
+            "vendor_state_code": "",
+            "invoice_number": "",
+            "invoice_date": date.today().isoformat(),
+            "due_date": (date.today() + timedelta(days=30)).isoformat(),
+            "hsn_sac": "998314",
+            "description": "",
+            "taxable_amount": 0.0,
+            "gst_rate": 18.0,
+            "tds_section": "NONE",
+            "expense_account_code": "5010",
+            "expense_account_name": EXPENSE_ACCOUNTS["5010"],
+            "expense_category_reason": "Awaiting OCR text",
+            "ocr_confidence": 0.0,
+        }
+
     gstin_match = re.search(r"\b([0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z])\b", text.upper())
-    inv_match = re.search(r"(?:INV(?:OICE)?\s*(?:NO|NUMBER|#)?[:\s-]*)([A-Z0-9/-]{3,24})", text, re.I)
-    hsn_match = re.search(r"(?:HSN|SAC)[:\s-]*(\d{4,8})", text, re.I)
-    all_dates = re.findall(r"(\d{4}-\d{2}-\d{2})", text)
-    due_match = re.search(r"(?:DUE\s*DATE|PAYMENT\s*DUE)[:\s-]*(\d{4}-\d{2}-\d{2})", text, re.I)
-    rate_match = re.search(r"(?:GST|IGST|TAX)\s*@?\s*(0|5|12|18|28)\s*%", text, re.I)
-    amount_match = re.search(
-        r"(?:TAXABLE|SUBTOTAL|BASE|AMOUNT)[:\s₹Rs.]*([0-9,]+(?:\.\d{1,2})?)",
+    inv_match = re.search(
+        r"(?:TAX\s*INVOICE\s*NO\.?|INVOICE\s*(?:NO\.?|NUMBER|#)|INV\s*(?:NO\.?|#)|BILL\s*(?:NO\.?|#))[:\s#-]*([A-Z0-9][A-Z0-9/_-]{2,26})",
         text,
         re.I,
     )
-    vendor_match = re.search(r"(?:VENDOR|FROM|SUPPLIER)[:\s-]+([^\n,]+)", text, re.I)
-    desc_match = re.search(r"(?:DESC(?:RIPTION)?|SERVICE|FOR|PARTICULARS)[:\s-]+([^\n]+)", text, re.I)
+    hsn_match = re.search(r"(?:HSN(?:/SAC)?|SAC)[:\s-]*(\d{4,8})", text, re.I)
 
-    extracted_taxable = float(amount_match.group(1).replace(",", "")) if amount_match else 45000.0
+    # Extract dates in YYYY-MM-DD, DD/MM/YYYY, DD-MM-YYYY, or DD Mon YYYY
+    raw_dates = re.findall(
+        r"\b(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{4}|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*[,\s-]+\d{4})\b",
+        text,
+        re.I,
+    )
+    parsed_dates = [d for d in (_parse_indian_date(x) for x in raw_dates) if d]
+    due_match = re.search(
+        r"(?:DUE\s*DATE|PAYMENT\s*DUE|PAY\s*BY)[:\s-]*(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{4}|\d{1,2}\s+[A-Za-z]{3,9}[,\s-]+\d{4})",
+        text,
+        re.I,
+    )
+    parsed_due = _parse_indian_date(due_match.group(1)) if due_match else None
+
+    # GST rate: handle GST @ 18%, IGST 18%, or CGST 9% (double it)
+    rate_match = re.search(r"(?:IGST|GST|TAX)\s*@?\s*(0|5|12|18|28)\s*%", text, re.I)
+    cgst_rate_match = re.search(r"(?:CGST|SGST)\s*@?\s*(2\.5|6|9|14)\s*%", text, re.I)
+    if rate_match:
+        extracted_rate = float(rate_match.group(1))
+    elif cgst_rate_match:
+        extracted_rate = float(cgst_rate_match.group(1)) * 2.0
+    else:
+        extracted_rate = 18.0
+
+    # Amount: prefer Taxable / Subtotal / Base; fallback to Grand Total / Total back-calculation
+    taxable_match = re.search(
+        r"(?:TAXABLE\s*(?:VALUE|AMOUNT)?|SUB\s*TOTAL|SUBTOTAL|BASE\s*AMOUNT|NET\s*VALUE)[:\s₹Rs.INR]*([0-9,]+(?:\.\d{1,2})?)",
+        text,
+        re.I,
+    )
+    total_match = re.search(
+        r"(?:GRAND\s*TOTAL|TOTAL\s*(?:AMOUNT|PAYABLE|INVOICE\s*VALUE)|AMOUNT\s*PAYABLE|NET\s*PAYABLE|TOTAL)[:\s₹Rs.INR]*([0-9,]+(?:\.\d{1,2})?)",
+        text,
+        re.I,
+    )
+    if taxable_match:
+        extracted_taxable = float(taxable_match.group(1).replace(",", ""))
+    elif total_match:
+        gross = float(total_match.group(1).replace(",", ""))
+        extracted_taxable = round(gross / (1.0 + (extracted_rate / 100.0)), 2) if extracted_rate > 0 else gross
+    else:
+        extracted_taxable = 45000.0
+
+    vendor_match = re.search(r"(?:VENDOR|FROM|SUPPLIER|BILLED\s*BY|ISSUED\s*BY|M/S)[:\s-]+([^\n,]+)", text, re.I)
+    if not vendor_match:
+        # Look for an Indian company name line near the top of the invoice
+        for line in text.splitlines()[:12]:
+            clean_line = line.strip()
+            if re.search(r"\b(Pvt\.?\s*Ltd\.?|Private\s+Limited|LLP|Limited|Associates|Technologies|Solutions|Consultants|Services|Agency)\b", clean_line, re.I):
+                vendor_match = re.match(r"^(.*)$", clean_line)
+                break
+
+    desc_match = re.search(r"(?:DESC(?:RIPTION)?|SERVICE|FOR|PARTICULARS|ITEM)[:\s-]+([^\n]+)", text, re.I)
+
     extracted_gstin = gstin_match.group(1) if gstin_match else "29AABCS1429B1ZQ"
-    extracted_rate = float(rate_match.group(1)) if rate_match else 18.0
     extracted_inv = inv_match.group(1).strip() if inv_match else f"INV-{date.today().strftime('%m%d')}-01"
-    extracted_date = all_dates[0] if all_dates else date.today().isoformat()
-    due_dt = due_match.group(1) if due_match else (date.fromisoformat(extracted_date) + timedelta(days=30)).isoformat()
+    extracted_date = parsed_dates[0] if parsed_dates else date.today().isoformat()
+    due_dt = parsed_due or (parsed_dates[1] if len(parsed_dates) > 1 else (date.fromisoformat(extracted_date) + timedelta(days=30)).isoformat())
 
-    hits = sum(1 for m in [gstin_match, inv_match, hsn_match, amount_match, vendor_match] if m)
+    hits = sum(1 for m in [gstin_match, inv_match, hsn_match, taxable_match or total_match, vendor_match] if m)
     confidence = round(0.72 + (hits * 0.055), 2)
 
     tds_guess = "194J_TECH"
     lower = text.lower()
-    if any(w in lower for w in ["rent", "lease", "office space"]):
+    if any(w in lower for w in ["rent", "lease", "office space", "coworking"]):
         tds_guess = "194I"
     elif any(w in lower for w in ["legal", "audit", "consult", "ca ", "chartered"]):
         tds_guess = "194J_PROF"
@@ -516,6 +604,7 @@ def parse_bill_text_ocr(raw_text: str) -> Dict[str, Any]:
     cat = categorize_expense(desc, hsn, vname)
 
     return {
+        "ocr_needed": False,
         "vendor_name": vname,
         "vendor_gstin": extracted_gstin,
         "vendor_state_code": extracted_gstin[:2] if len(extracted_gstin) >= 2 else "29",
@@ -639,20 +728,31 @@ def match_bank_transaction(
 
 def extract_text_from_upload(filename: str, content: bytes) -> str:
     """
-    Safely extracts readable text from uploaded .txt, .csv, or .pdf files without
-    requiring heavy external OCR binaries (ready to swap for Textract / Document AI).
+    Extracts readable text from uploaded .txt, .csv, or digital .pdf files using pypdf.
+    Binary images (.png/.jpg/.webp) return '' so browser-side OCR (Tesseract/OCRia-nano) handles them.
     """
     ext = (filename or "").lower().rsplit(".", 1)[-1] if "." in (filename or "") else "txt"
+    if ext in ("png", "jpg", "jpeg", "webp", "gif", "bmp", "tiff"):
+        return ""
     if ext == "pdf" or content[:4] == b"%PDF":
-        # Decode PDF literal strings (...) and printable ASCII lines cleanly
+        try:
+            import io
+            from pypdf import PdfReader
+
+            reader = PdfReader(io.BytesIO(content))
+            pages_text = [(page.extract_text() or "").strip() for page in reader.pages[:10]]
+            combined = "\n".join(p for p in pages_text if p)
+            if len(combined) >= 15:
+                return combined
+        except Exception:
+            pass
+        # Fallback for uncompressed PDF literal strings
         raw = content.decode("latin-1", errors="ignore")
         parens = re.findall(r"\(([^()\\]{3,200})\)", raw)
         if parens:
             joined = "\n".join(s.strip() for s in parens if re.search(r"[A-Za-z0-9]", s))
             if len(joined) >= 20:
                 return joined
-        # Fallback: printable lines only
-        printable = re.findall(r"[A-Za-z0-9₹.,:/@\-_\s#%&]{6,}", raw)
-        return "\n".join(p.strip() for p in printable if not p.strip().startswith(("obj", "endobj", "stream", "endstream")))
+        return ""
     return content.decode("utf-8-sig", errors="replace").strip()
 

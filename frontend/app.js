@@ -938,25 +938,50 @@
     `).join('');
   }
 
-  async function tryOcriaNanoBrowser(file) {
-    // Lightweight browser-side OCRia-nano / LiteParse attempt with graceful fallback to server OCR
-    if (!file || (!file.type.startsWith('image/') && !file.name.toLowerCase().endsWith('.pdf'))) {
-      return null;
+  async function runBrowserOcr(file, onProgress) {
+    if (!file) return null;
+    const lower = (file.name || '').toLowerCase();
+    const isImage = file.type.startsWith('image/') || /\.(png|jpe?g|webp|bmp|gif)$/.test(lower);
+    const isPdf = file.type === 'application/pdf' || lower.endsWith('.pdf');
+    if (!isImage && !isPdf) return null;
+
+    let imageSource = file;
+    if (isPdf) {
+      // Render page 1 of scanned PDF to canvas using pdfjs-dist
+      if (onProgress) onProgress('Rendering scanned PDF page 1…');
+      const pdfjs = await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs');
+      pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
+      const buf = await file.arrayBuffer();
+      const pdf = await pdfjs.getDocument({ data: buf }).promise;
+      const page = await pdf.getPage(1);
+      const viewport = page.getViewport({ scale: 2.0 });
+      const canvas = document.createElement('canvas');
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      const ctx = canvas.getContext('2d');
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      imageSource = canvas;
     }
-    try {
-      const mod = await import(/* @vite-ignore */ 'https://esm.sh/@llamaindex/liteparse@latest');
-      if (mod && (mod.LiteParse || mod.OcriaNano)) {
-        const parser = mod.LiteParse ? new mod.LiteParse({ ocr: 'ocria-nano' }) : null;
-        if (parser && typeof parser.parseFile === 'function') {
-          const out = await parser.parseFile(file);
-          const text = typeof out === 'string' ? out : (out && (out.markdown || out.text)) || '';
-          if (text.trim().length >= 10) return { text, engine: 'OCRia-nano (Browser)' };
+
+    if (onProgress) onProgress('Loading OCR engine…');
+    const tessMod = await import('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js');
+    const createWorker = tessMod.createWorker || (tessMod.default && tessMod.default.createWorker);
+    if (!createWorker) throw new Error('OCR worker unavailable.');
+
+    const worker = await createWorker('eng', 1, {
+      logger: (m) => {
+        if (onProgress && m.status === 'recognizing text' && typeof m.progress === 'number') {
+          onProgress(`Recognizing invoice text… ${Math.round(m.progress * 100)}%`);
         }
-      }
-    } catch {
-      // Offline / CSP / CDN unavailable — caller falls back seamlessly to server OCR
+      },
+    });
+    try {
+      const result = await worker.recognize(imageSource);
+      const text = (result && result.data && result.data.text) ? result.data.text.trim() : '';
+      return { text, engine: isPdf ? 'Scanned PDF OCR' : 'Browser Image OCR' };
+    } finally {
+      await worker.terminate();
     }
-    return null;
   }
 
   async function loadVendorPayments() {
@@ -1392,35 +1417,70 @@
     document.getElementById('btn-open-invoice').addEventListener('click', openInvModal);
     document.getElementById('btn-ar-create').addEventListener('click', openInvModal);
 
-    // Drag & Drop Bill File Upload (OCRia-nano browser-first -> server /api/bills/upload-file fallback)
+    // Drag & Drop Bill File Upload (digital PDF/TXT via server pypdf -> scanned PDF/image via Browser OCR)
     wireDropzone('bill-dropzone', 'bill-file-input', async (file) => {
       const statusEl = document.getElementById('bill-file-status');
-      statusEl.textContent = `Running OCRia-nano / extraction on ${file.name}…`;
+      const lowerName = (file.name || '').toLowerCase();
+      const isImage = file.type.startsWith('image/') || /\.(png|jpe?g|webp|bmp|gif)$/.test(lowerName);
+      statusEl.textContent = isImage ? `Running OCR on ${file.name}…` : `Uploading & extracting ${file.name}…`;
+
       try {
-        const nano = await tryOcriaNanoBrowser(file);
-        if (nano && nano.text) {
-          document.getElementById('ocr-raw-text').value = nano.text;
+        if (isImage) {
+          const ocrRes = await runBrowserOcr(file, (msg) => { statusEl.textContent = msg; });
+          if (!ocrRes || !ocrRes.text || ocrRes.text.length < 8) {
+            statusEl.textContent = `Could not read text from ${file.name}. Try a clearer image or paste text below.`;
+            toast('No readable text found in image.', 'error');
+            return;
+          }
+          document.getElementById('ocr-raw-text').value = ocrRes.text;
           const parsed = await api('/api/bills/parse-ocr', {
             method: 'POST',
-            body: JSON.stringify({ raw_text: nano.text }),
+            body: JSON.stringify({ raw_text: ocrRes.text }),
           });
-          populateBillForm(parsed, nano.engine);
-          statusEl.textContent = `${nano.engine}: extracted ${file.name} & categorized GL ${parsed.expense_account_code}`;
-          toast(`OCRia-nano extracted ${file.name}`, 'ok');
+          populateBillForm(parsed, ocrRes.engine);
+          statusEl.textContent = `${ocrRes.engine}: extracted ${file.name} · GL ${parsed.expense_account_code}`;
+          toast(`OCR extracted fields from ${file.name}`, 'ok');
           return;
         }
+
+        // Digital PDF, TXT, or CSV: extract via server pypdf first
         const fd = new FormData();
         fd.append('file', file);
         const parsed = await api(`/api/bills/upload-file?tenant_id=${encodeURIComponent(state.tenantId)}`, {
           method: 'POST',
           body: fd,
         });
-        populateBillForm(parsed, 'ArthaOps Server OCR');
+
+        if (parsed.extracted_text) {
+          document.getElementById('ocr-raw-text').value = parsed.extracted_text;
+        }
+
+        // If server returned ocr_needed (e.g. scanned image-only PDF), run browser OCR on page 1
+        if (parsed.ocr_needed && (file.type === 'application/pdf' || lowerName.endsWith('.pdf'))) {
+          statusEl.textContent = `Scanned PDF detected — running OCR on ${file.name}…`;
+          const ocrRes = await runBrowserOcr(file, (msg) => { statusEl.textContent = msg; });
+          if (ocrRes && ocrRes.text && ocrRes.text.length >= 8) {
+            document.getElementById('ocr-raw-text').value = ocrRes.text;
+            const parsed2 = await api('/api/bills/parse-ocr', {
+              method: 'POST',
+              body: JSON.stringify({ raw_text: ocrRes.text }),
+            });
+            populateBillForm(parsed2, ocrRes.engine);
+            statusEl.textContent = `${ocrRes.engine}: extracted ${file.name} · GL ${parsed2.expense_account_code}`;
+            toast(`OCR extracted fields from scanned PDF ${file.name}`, 'ok');
+            return;
+          }
+          statusEl.textContent = `Scanned PDF had no readable text — paste text below or fill fields manually.`;
+          toast('Scanned PDF could not be read automatically.', 'error');
+          return;
+        }
+
+        populateBillForm(parsed, 'ArthaOps PDF/Text OCR');
         statusEl.textContent = `Extracted ${file.name} (${Math.round((parsed.ocr_confidence || 0.94) * 100)}% · GL ${parsed.expense_account_code || '5010'})`;
         toast(`OCR extracted from ${file.name}`, 'ok');
       } catch (err) {
         if (err.status === 404 || err.status === 405) {
-          if (file.type.startsWith('text/') || file.name.endsWith('.txt')) {
+          if (file.type.startsWith('text/') || lowerName.endsWith('.txt')) {
             const raw = await file.text();
             document.getElementById('ocr-raw-text').value = raw;
             const parsed = await api('/api/bills/parse-ocr', { method: 'POST', body: JSON.stringify({ raw_text: raw }) });
