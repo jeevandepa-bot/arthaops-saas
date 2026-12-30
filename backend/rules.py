@@ -607,25 +607,42 @@ def _is_readable_text(text: str) -> bool:
 
 
 def _extract_gstin_multi(text: str) -> Optional[str]:
-    """Extracts supplier GSTIN using multiple passes, preferring labeled/top GSTIN over Buyer/Ship-To GSTIN."""
+    """Extracts supplier/service-provider GSTIN, preferring Provider over Service Receiver / Bill-To."""
     upper = text.upper()
-    # Pass 1: Look near supplier/seller GSTIN labels (ignoring Customer/Bill-To/Buyer labels)
+    receiver_tags = ["BILL TO", "SHIP TO", "BUYER", "CUSTOMER", "RECIPIENT", "SERVICE RECEIVER", "TO :"]
+
+    # Pass 0: Explicit Service Provider / Supplier section
+    prov_m = re.search(
+        r"(?:DETAILS\s*OF\s*SERVICE\s*PROVIDER|SERVICE\s*PROVIDER|SUPPLIER\s*DETAILS)[\s\S]{0,250}?\bGSTIN\b[:\s-]*([0-9]{2}[A-Z0-9\s]{13,17})",
+        upper,
+    )
+    if prov_m:
+        cleaned = re.sub(r"[^A-Z0-9]", "", prov_m.group(1))[:15]
+        ok, _ = validate_gstin(cleaned)
+        if ok:
+            return cleaned
+
+    # Pass 1: Labeled supplier/seller GSTIN (ignoring Receiver/Bill-To/Buyer sections)
     for m in re.finditer(
         r"(?:SUPPLIER\s*GSTIN|SELLER\s*GSTIN|OUR\s*GSTIN|GSTIN\s*(?:/UIN)?|GST\s*NO\.?)[:\s-]*([0-9]{2}[A-Z0-9\s]{13,17})",
         upper,
     ):
-        ctx = upper[max(0, m.start() - 60):m.start()]
-        if any(tag in ctx for tag in ["BILL TO", "SHIP TO", "BUYER", "CUSTOMER", "RECIPIENT"]):
+        ctx = upper[max(0, m.start() - 250):m.start()]
+        last_rec = max((ctx.rfind(t) for t in receiver_tags), default=-1)
+        last_prov = max((ctx.rfind(t) for t in ["SERVICE PROVIDER", "SUPPLIER", "SELLER", "VENDOR"]), default=-1)
+        if last_rec > last_prov:
             continue
         cleaned = re.sub(r"[^A-Z0-9]", "", m.group(1))[:15]
         ok, _ = validate_gstin(cleaned)
         if ok:
             return cleaned
 
-    # Pass 2: All 15-char GSTIN matches, skipping any immediately preceded by Buyer/Bill-To/Ship-To
+    # Pass 2: All 15-char GSTIN matches, skipping Receiver/Bill-To sections
     for m in re.finditer(r"\b([0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z])\b", upper):
-        ctx = upper[max(0, m.start() - 60):m.start()]
-        if any(tag in ctx for tag in ["BILL TO", "SHIP TO", "BUYER", "CUSTOMER", "RECIPIENT"]):
+        ctx = upper[max(0, m.start() - 250):m.start()]
+        last_rec = max((ctx.rfind(t) for t in receiver_tags), default=-1)
+        last_prov = max((ctx.rfind(t) for t in ["SERVICE PROVIDER", "SUPPLIER", "SELLER", "VENDOR"]), default=-1)
+        if last_rec > last_prov:
             continue
         ok, _ = validate_gstin(m.group(1))
         if ok:
@@ -692,50 +709,55 @@ def _looks_like_non_vendor_line(ln: str) -> bool:
 
 
 def _extract_vendor_multi(text: str, gstin: Optional[str]) -> Optional[str]:
-    # 1. Explicit label (never match "Supplier GSTIN:" / "Vendor PAN:")
-    m = re.search(
-        r"(?:VENDOR|FROM|SUPPLIER|BILLED\s*BY|ISSUED\s*BY|SOLD\s*BY|M/S)(?!\s*(?:GSTIN|GST|PAN|CODE|ID|NO))\s*[:\s-]+([^\n,]+)",
+    # 1. Explicit supplier/provider/ECS/beneficiary label (never match "To : M/s ..." or "Supplier GSTIN:")
+    for m in re.finditer(
+        r"(?:VENDOR|FROM|SUPPLIER|BILLED\s*BY|ISSUED\s*BY|SOLD\s*BY|ECS\s*DETAILS|BENEFICIARY(?:\s*NAME)?|M/S)(?!\s*(?:GSTIN|GST|PAN|CODE|ID|NO))\s*[:\s-]+([^\n,]+)",
         text,
         re.I,
-    )
-    if m:
+    ):
+        ctx = text[max(0, m.start() - 160):m.start()].upper()
+        if any(tag in ctx for tag in ["TO :", "TO:", "SERVICE RECEIVER", "BILL TO", "SHIP TO", "BUYER", "CUSTOMER", "MONITORING OF", "PROJECT OF"]):
+            continue
         cand = m.group(1).strip()
-        if not re.search(r"authorized\s+signatory|tax\s+invoice|bill\s+to|\bgstin\b", cand, re.I):
+        if not re.search(r"authorized\s+signatory|authoris[ed]+\s+signatory|tax\s+invoice|bill\s+to|\bgstin\b", cand, re.I):
+            return cand[:100]
+
+    # 2. "For <Company>" signature block (very common on Indian CA/service invoices)
+    for for_m in re.finditer(r"(?:^|\n|\s{2,})For\s+([A-Za-z0-9][A-Za-z0-9 &.,'-]{2,60})", text, re.I):
+        cand = for_m.group(1).strip()
+        if not re.search(r"recipient|office|use|authorized|authoris|payment|services|monitoring|providing|oct|nov|dec|jan|feb|mar", cand, re.I):
             return cand[:100]
 
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
 
-    # 2. Scan up to 5 lines above supplier GSTIN (handles address/phone between name and GSTIN)
+    # 3. Scan up to 5 lines above supplier GSTIN (handles address/phone between name and GSTIN)
     if gstin:
         for idx, ln in enumerate(lines):
             if gstin in ln.upper():
                 for back in range(1, min(6, idx + 1)):
                     cand = lines[idx - back]
-                    if re.search(r"^(bill\s*to|ship\s*to|buyer|customer|tax\s*invoice)", cand, re.I):
+                    if re.search(r"^(bill\s*to|ship\s*to|buyer|customer|tax\s*invoice|details\s*of\s*service)", cand, re.I):
                         break
                     if re.search(r"\b(Pvt\.?\s*Ltd\.?|Private\s+Limited|LLP|Limited|Associates|Technologies|Solutions|Consultants|Services|Agency|Industries|Enterprises|Power|Energy|N-?ergy|Solar|Traders|Electricals|Works|Corp)\b", cand, re.I):
                         return cand[:100]
                 for back in range(1, min(6, idx + 1)):
                     cand = lines[idx - back]
+                    if re.search(r"^(state|state\s*code|details\s*of\s*service)", cand, re.I):
+                        continue
                     if not _looks_like_non_vendor_line(cand):
                         return cand[:100]
 
-    # 3. Company suffix heuristic in top 15 lines (skipping Bill To / Buyer lines)
+    # 4. Company suffix heuristic in top 15 lines (skipping Bill To / Receiver lines)
     for ln in lines[:15]:
-        if re.search(r"^(bill\s*to|ship\s*to|buyer|customer|tax\s*invoice)", ln, re.I):
+        if re.search(r"^(to\s*:|bill\s*to|ship\s*to|buyer|customer|tax\s*invoice|details\s*of\s*service)", ln, re.I):
             continue
         if re.search(r"\b(Pvt\.?\s*Ltd\.?|Private\s+Limited|LLP|Limited|Associates|Technologies|Solutions|Consultants|Services|Agency|Industries|Enterprises|Power|Energy|N-?ergy|Solar|Traders|Electricals|Works|Corp)\b", ln, re.I):
             return ln[:100]
 
-    # 4. Top header business-title heuristic (first clean non-header, non-address line in top 6 lines)
+    # 5. Top header business-title heuristic
     for ln in lines[:6]:
         if not _looks_like_non_vendor_line(ln):
             return ln[:100]
-
-    # 5. "For <Company>" near signature block or email domain fallback
-    for_m = re.search(r"(?:^|\n)\s*For\s+([A-Za-z0-9][A-Za-z0-9 &.,'-]{2,60})", text, re.I)
-    if for_m and not re.search(r"recipient|office|use|authorized|payment|services", for_m.group(1), re.I):
-        return for_m.group(1).strip()[:100]
 
     email_m = re.search(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+)\.[A-Za-z]{2,}", text)
     if email_m and email_m.group(1).lower() not in ("gmail", "yahoo", "outlook", "hotmail", "rediffmail"):
